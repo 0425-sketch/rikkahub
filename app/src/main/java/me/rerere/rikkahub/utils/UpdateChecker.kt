@@ -122,7 +122,7 @@ data class UpdateDownload internal constructor(
     val name: String,
     val url: String,
     val size: String,
-    @Transient private val personalRelease: PersonalReleaseUpdate? = null,
+    internal val personalRelease: PersonalReleaseUpdate,
 )
 
 data class UpdateInfo(

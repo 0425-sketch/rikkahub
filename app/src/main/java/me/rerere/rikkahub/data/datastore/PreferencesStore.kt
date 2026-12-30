@@ -42,6 +42,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import me.rerere.rikkahub.data.datastore.migration.PromptEnhancementDefaultsMigration
+import me.rerere.rikkahub.data.datastore.migration.Release1DisplayMigration
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.utils.CrashHandler
@@ -105,6 +106,7 @@ internal fun createSettingsDataStore(
             PreferenceStoreV4Migration(),
             PreferenceStoreV5Migration(),
             PromptEnhancementDefaultsMigration,
+            Release1DisplayMigration,
         ),
         produceFile = { file },
     )

@@ -31,10 +31,22 @@ internal fun Settings.withoutLegacyChatGPTCredentials(): Settings =
  * 去掉 ChatGPT 的登录凭据，用于设置离开本机的场合（备份、同步、推送给 Web 端）：
  * OpenAI 要求 token 只能保存在用户自己的设备上。没有密钥的注册信息保留，恢复后可以直接重新登录。
  */
-internal fun Settings.withoutChatGPTCredentials(): Settings = copy(providers = providers.map { it.withoutChatGPTCredentials() })
+internal fun Settings.withoutChatGPTCredentials(): Settings = mapChatGPTProviders { it.copy(credential = null) }
 
 private fun Settings.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) -> ProviderSetting): Settings =
-    copy(providers = providers.map { if (it is ProviderSetting.ChatGPT) transform(it) else it })
+    copy(providers = providers.map { it.mapChatGPTProviders(transform) })
+
+// Release 1 allowed account overrides under individual models. Apply the same upstream
+// sign-in and export rules there without discarding model IDs or other providers.
+private fun ProviderSetting.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) -> ProviderSetting): ProviderSetting {
+    val owner = if (this is ProviderSetting.ChatGPT) transform(this) else this
+    if (owner.models.none { it.providerOverwrite != null }) return owner
+    val updated = owner.models.map { model ->
+        val override = model.providerOverwrite ?: return@map model
+        model.copy(providerOverwrite = override.mapChatGPTProviders(transform))
+    }
+    return if (updated == owner.models) owner else owner.copyProvider(models = updated)
+}
 
 // 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
 internal fun Settings.withBuiltInDefaults(): Settings {

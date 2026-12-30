@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.common.android.CredentialRedactor
 import me.rerere.common.android.LogEntry
 import me.rerere.common.android.Logging
 import okhttp3.Interceptor
@@ -8,18 +9,30 @@ import okio.Buffer
 
 class RequestLoggingInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (!Logging.isRequestLoggingEnabled()) {
+        if (!Logging.isRequestLoggingEnabled() || CredentialRedactor.omit(chain.request())) {
             return chain.proceed(chain.request())
         }
 
         val request = chain.request()
         val startTime = System.currentTimeMillis()
 
-        val requestHeaders = request.headers.toMap()
+        val safeUrl = CredentialRedactor.url(request.url)
+        val secrets = CredentialRedactor.secrets(request)
+        val requestHeaders = CredentialRedactor.headers(request.headers)
         val requestBody = request.body?.let { body ->
-            val buffer = Buffer()
-            body.writeTo(buffer)
-            buffer.readUtf8()
+            // Never buffer reference images, one-shot uploads or an unbounded streaming body.
+            val size = runCatching { body.contentLength() }.getOrDefault(-1)
+            if (body.isOneShot() || body.isDuplex() || body.contentType()?.subtype != "json" ||
+                size !in 0..CredentialRedactor.MAX_LOG_CHARS.toLong()
+            ) {
+                "[Body omitted]"
+            } else {
+                runCatching {
+                    val buffer = Buffer()
+                    body.writeTo(buffer)
+                    CredentialRedactor.text(buffer.readUtf8(), secrets)
+                }.getOrDefault("[Body unavailable]")
+            }
         }
 
         val response: Response
@@ -28,11 +41,11 @@ class RequestLoggingInterceptor : Interceptor {
         try {
             response = chain.proceed(request)
         } catch (e: Exception) {
-            error = e.message
+            error = e.javaClass.simpleName
             Logging.logRequest(
                 LogEntry.RequestLog(
                     tag = "HTTP",
-                    url = request.url.toString(),
+                    url = safeUrl,
                     method = request.method,
                     requestHeaders = requestHeaders,
                     requestBody = requestBody,
@@ -43,12 +56,12 @@ class RequestLoggingInterceptor : Interceptor {
         }
 
         val durationMs = System.currentTimeMillis() - startTime
-        val responseHeaders = response.headers.toMap()
+        val responseHeaders = CredentialRedactor.headers(response.headers)
 
         Logging.logRequest(
             LogEntry.RequestLog(
                 tag = "HTTP",
-                url = request.url.toString(),
+                url = safeUrl,
                 method = request.method,
                 requestHeaders = requestHeaders,
                 requestBody = requestBody,
@@ -60,15 +73,5 @@ class RequestLoggingInterceptor : Interceptor {
         )
 
         return response
-    }
-
-    private fun okhttp3.Headers.toMap(): Map<String, String> {
-        return names().associateWith { name ->
-            if (name.equals("Proxy-Authorization", ignoreCase = true)) {
-                "██"
-            } else {
-                get(name) ?: ""
-            }
-        }
     }
 }

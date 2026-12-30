@@ -8,6 +8,11 @@ data class TokenUsage(
     val completionTokens: Int = 0,
     val cachedTokens: Int = 0,
     val totalTokens: Int = 0,
+    // Preserve Release 1 metadata when an existing message is edited and serialized again.
+    val promptTokensReported: Boolean = promptTokens > 0,
+    val cachedTokensReported: Boolean = cachedTokens > 0,
+    val cacheWriteTokens: Int? = null,
+    val completionTokensReported: Boolean = completionTokens > 0,
 )
 
 /**
