@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -200,6 +201,7 @@ internal fun MediaCreationRecordItem(
             ImagePreviewDialog(images = listOf(target.file.absolutePath), onDismissRequest = { preview = null })
         } else {
             val context = LocalContext.current
+            val resources = LocalResources.current
             val toaster = LocalToaster.current
             val mime = target.mimeType ?: remember(target.file) { FileUtils.guessMimeType(target.file, target.file.name) }
             ImagePreviewDialog(
@@ -208,7 +210,7 @@ internal fun MediaCreationRecordItem(
                 actions = {
                     IconButton(onClick = {
                         runCatching { shareMedia(context, target.file, mime) }.onFailure {
-                            toaster.show(it.message ?: context.getString(R.string.media_creation_page_share_failed), ToastType.Error)
+                            toaster.show(it.message ?: resources.getString(R.string.media_creation_page_share_failed), ToastType.Error)
                         }
                     }) {
                         Icon(HugeIcons.Share01, stringResource(R.string.share), tint = Color.White)
@@ -537,6 +539,7 @@ private fun OutputMenu(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -601,13 +604,13 @@ private fun OutputMenu(
                     runCatching { saveMediaToGallery(context, file, output.mimeType) }
                         .onSuccess {
                             toaster.show(
-                                if (vector) "SVG 原件已保存到下载目录" else context.getString(R.string.media_creation_page_saved_to_gallery),
+                                if (vector) "SVG 原件已保存到下载目录" else resources.getString(R.string.media_creation_page_saved_to_gallery),
                                 type = ToastType.Success,
                             )
                         }
                         .onFailure {
                             toaster.show(
-                                it.message ?: context.getString(R.string.media_creation_page_save_failed),
+                                it.message ?: resources.getString(R.string.media_creation_page_save_failed),
                                 type = ToastType.Error,
                             )
                         }
@@ -617,7 +620,7 @@ private fun OutputMenu(
                 runCatching { shareMedia(context, file, output.mimeType) }
                     .onFailure {
                         toaster.show(
-                            it.message ?: context.getString(R.string.media_creation_page_share_failed),
+                            it.message ?: resources.getString(R.string.media_creation_page_share_failed),
                             type = ToastType.Error,
                         )
                     }

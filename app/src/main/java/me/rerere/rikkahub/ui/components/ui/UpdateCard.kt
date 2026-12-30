@@ -125,6 +125,7 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
         if (showDetail) {
             val scope = rememberCoroutineScope()
             var preparing by remember { mutableStateOf(false) }
+            val installFailure = stringResource(R.string.update_card_install_failed)
             val downloadHandler: (UpdateDownload) -> Unit = download@{ item ->
                 if (!showDetail || preparing) return@download
                 preparing = true
@@ -136,7 +137,7 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        toaster.show(context.getString(R.string.update_card_install_failed), type = ToastType.Error)
+                        toaster.show(installFailure, type = ToastType.Error)
                     } finally {
                         preparing = false
                     }

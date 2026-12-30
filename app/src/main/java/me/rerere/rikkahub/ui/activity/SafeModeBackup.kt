@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.activity
 
-import android.content.Context
+import android.app.Application
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,7 +33,7 @@ internal enum class RescueItem(val label: Int) {
 }
 
 internal class SafeModeBackup(
-    private val context: Context,
+    private val context: Application,
     private val manager: BackupManager,
 ) : ViewModel() {
     var importing by mutableStateOf(false)

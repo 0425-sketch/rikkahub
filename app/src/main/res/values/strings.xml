@@ -2071,7 +2071,6 @@
   <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
   <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>
 
-  <string name="update_card_download_failed">Could not start the download. Check that Download Manager is available and try again.</string>
   <string name="update_card_verifying">Downloading and verifying the update…</string>
   <string name="update_card_install_failed">Could not verify or open this update. Check your connection and retry.</string>
   <string name="media_creation_platform_status_saving">Saving images</string>

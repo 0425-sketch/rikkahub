@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ internal fun rememberLocalBackupExport(
     onError: (String) -> Unit,
 ): LocalBackupExport {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     var pending by rememberSaveable(stateSaver = pendingBackupSaver) { mutableStateOf(null) }
@@ -60,7 +62,7 @@ internal fun rememberLocalBackupExport(
         val backup = pending
         pending = null
         if (backup == null) {
-            if (uri != null) onError(context.getString(R.string.backup_page_export_interrupted))
+            if (uri != null) onError(resources.getString(R.string.backup_page_export_interrupted))
             return@rememberLauncherForActivityResult
         }
         working = true
@@ -81,9 +83,9 @@ internal fun rememberLocalBackupExport(
                 }
                 throw e
             } catch (e: BackupDocumentWriteException) {
-                onError(context.getString(R.string.backup_page_export_target_unusable, e.localizedMessage.orEmpty()))
+                onError(resources.getString(R.string.backup_page_export_target_unusable, e.localizedMessage.orEmpty()))
             } catch (e: Exception) {
-                onError(context.getString(R.string.backup_page_export_failed, e.localizedMessage.orEmpty()))
+                onError(resources.getString(R.string.backup_page_export_failed, e.localizedMessage.orEmpty()))
             } finally {
                 working = false
             }
@@ -109,7 +111,7 @@ internal fun rememberLocalBackupExport(
                 } catch (e: Exception) {
                     pending?.file?.delete()
                     pending = null
-                    onError(context.getString(R.string.backup_page_export_failed, e.localizedMessage.orEmpty()))
+                    onError(resources.getString(R.string.backup_page_export_failed, e.localizedMessage.orEmpty()))
                 } finally {
                     working = false
                 }

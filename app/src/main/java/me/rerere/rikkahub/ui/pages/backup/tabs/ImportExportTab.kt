@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +52,7 @@ fun ImportExportTab(
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
@@ -63,7 +65,7 @@ fun ImportExportTab(
         prepare = vm::prepareLocalBackup,
         onSuccess = {
             vm.recordBackupTime()
-            toaster.show(context.getString(R.string.backup_page_backup_success), type = ToastType.Success)
+            toaster.show(resources.getString(R.string.backup_page_backup_success), type = ToastType.Success)
         },
         onError = { message -> toaster.show(message, type = ToastType.Error) },
     )
@@ -123,7 +125,7 @@ fun ImportExportTab(
                     if (importType != "deepseek") {
                         if (importType != "local") {
                             toaster.show(
-                                context.getString(R.string.backup_page_restore_success),
+                                resources.getString(R.string.backup_page_restore_success),
                                 type = ToastType.Success
                             )
                         }
@@ -134,7 +136,7 @@ fun ImportExportTab(
                 } catch (e: Exception) {
                     e.printStackTrace()
                     toaster.show(
-                        context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
+                        resources.getString(R.string.backup_page_restore_failed, e.message ?: ""),
                         type = ToastType.Error
                     )
                 } finally {

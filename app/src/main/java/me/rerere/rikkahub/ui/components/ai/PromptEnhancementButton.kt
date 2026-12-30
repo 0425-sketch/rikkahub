@@ -22,7 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -130,7 +130,7 @@ internal fun PromptEnhancementButton(
         val settings = LocalSettings.current
         val providers: ProviderManager = koinInject()
         val usage: UsageRecorder = koinInject()
-        val context = LocalContext.current
+        val resources = LocalResources.current
         val toaster = LocalToaster.current
         var reviewing by remember { mutableStateOf(false) }
         val suggestion = editor.suggestion
@@ -156,7 +156,7 @@ internal fun PromptEnhancementButton(
                                 } catch (e: Exception) {
                                     currentCoroutineContext().ensureActive()
                                     if (editor.isCurrent) {
-                                        toaster.show(context.getString(e.promptEnhancementErrorMessage()), ToastType.Error)
+                                        toaster.show(resources.getString(e.promptEnhancementErrorMessage()), ToastType.Error)
                                     }
                                 }
                             }

@@ -30,7 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -74,7 +74,7 @@ private class PromptEnhancementPageState : ViewModel() {
 fun PromptEnhancementPage() {
     val page = viewModel { PromptEnhancementPageState() }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val settings = LocalSettings.current
     val providers: ProviderManager = koinInject()
     val usage: UsageRecorder = koinInject()
@@ -98,7 +98,7 @@ fun PromptEnhancementPage() {
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (submittedRevision == page.revision) {
-                    toaster.show(context.getString(e.promptEnhancementErrorMessage()), ToastType.Error)
+                    toaster.show(resources.getString(e.promptEnhancementErrorMessage()), ToastType.Error)
                 }
             } finally {
                 running = false
@@ -165,7 +165,7 @@ fun PromptEnhancementPage() {
                                 if (text.isNotEmpty()) {
                                     scope.launch {
                                         clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, text)))
-                                        toaster.show(context.getString(R.string.copied), ToastType.Success)
+                                        toaster.show(resources.getString(R.string.copied), ToastType.Success)
                                     }
                                 }
                             },
