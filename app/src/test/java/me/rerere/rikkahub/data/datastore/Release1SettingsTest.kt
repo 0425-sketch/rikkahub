@@ -28,7 +28,9 @@ class Release1SettingsTest {
     }]"""
 
     private fun verify(settings: Settings) {
-        val account = settings.providers.filterIsInstance<ProviderSetting.ChatGPT>().single { it.name == "R1 synthetic" }
+        val account = settings.providers.filterIsInstance<ProviderSetting.ChatGPT>().single {
+            it.name == "R1 synthetic"
+        }
         assertNull(account.credential)
         assertNull(account.registration)
         assertEquals(model, account.models.single().id)
@@ -75,7 +77,9 @@ class Release1SettingsTest {
             "promptEnhancementModelId":"$model","chatEnhancementPrompt":"chat rule","imageEnhancementPrompt":"image rule",
             "chatEnhancementThinkingBudget":1000,"imageEnhancementThinkingBudget":8000
         }"""
-        fun load(value: String) = JsonInstant.decodeFromString<Settings>(SettingsJsonMigrator.migrate(value)).normalized()
+        fun load(
+            value: String
+        ) = JsonInstant.decodeFromString<Settings>(SettingsJsonMigrator.migrate(value)).normalized()
         verify(load(raw))
         val both = raw.replace("\"enableAutoScroll\"", "\"chatScrollMode\":\"follow_reply\",\"enableAutoScroll\"")
         assertEquals(ChatScrollMode.FOLLOW_REPLY, load(both).displaySetting.chatScrollMode)

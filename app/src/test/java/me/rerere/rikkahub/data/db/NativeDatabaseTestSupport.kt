@@ -98,7 +98,12 @@ internal enum class ReleasedDatabase(val resource: String, val personalUsage: Bo
         }
         db.query("SELECT storage_mounts FROM workspaces").use {
             assertTrue(it.moveToFirst())
-            assertEquals(if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) "[{\"path\":\"/shared\",\"writable\":false}]" else "[]", it.getString(0))
+            val mounts = if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) {
+                "[{\"path\":\"/shared\",\"writable\":false}]"
+            } else {
+                "[]"
+            }
+            assertEquals(mounts, it.getString(0))
         }
         db.query("SELECT node_index FROM message_node WHERE conversation_id='chat' ORDER BY node_index").use {
             assertEquals(listOf(0, 1, 1, 3), buildList { while (it.moveToNext()) add(it.getInt(0)) })

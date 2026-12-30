@@ -7,9 +7,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.AccountCredentialProvider
+import me.rerere.ai.provider.ChatGPTModelCapabilities
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Modality
-import me.rerere.ai.provider.ChatGPTModelCapabilities
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Provider

@@ -63,7 +63,13 @@ internal class PlatformImagesProvider(
             val format = request.platformOptions?.outputFormat ?: "png"
             val count = request.count ?: 1
             val result = if (request.platformOptions?.stream == true) {
-                client.readPlatformImageStream(http.build().withCustomHeaders(setting), editing, format, count, onPreview)
+                client.readPlatformImageStream(
+                    http.build().withCustomHeaders(setting),
+                    editing,
+                    format,
+                    count,
+                    onPreview
+                )
             } else {
                 val response = client.executeJson(http.build(), setting, id)
                 val data = response["data"] as? JsonArray ?: error("Images API 响应缺少图像 data")

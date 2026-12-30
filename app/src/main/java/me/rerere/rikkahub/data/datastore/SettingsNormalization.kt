@@ -38,7 +38,9 @@ private fun Settings.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) ->
 
 // Release 1 allowed account overrides under individual models. Apply the same upstream
 // sign-in and export rules there without discarding model IDs or other providers.
-private fun ProviderSetting.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) -> ProviderSetting): ProviderSetting {
+private fun ProviderSetting.mapChatGPTProviders(
+    transform: (ProviderSetting.ChatGPT) -> ProviderSetting
+): ProviderSetting {
     val owner = if (this is ProviderSetting.ChatGPT) transform(this) else this
     if (owner.models.none { it.providerOverwrite != null }) return owner
     val updated = owner.models.map { model ->

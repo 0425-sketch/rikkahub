@@ -102,7 +102,12 @@ internal enum class HistoricalDatabaseFixture(val asset: String, val hasPresence
         }
         db.query("SELECT storage_mounts FROM workspaces").use {
             assertTrue(it.moveToFirst())
-            assertEquals(if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) "[{\"path\":\"/shared\",\"writable\":false}]" else "[]", it.getString(0))
+            val mounts = if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) {
+                "[{\"path\":\"/shared\",\"writable\":false}]"
+            } else {
+                "[]"
+            }
+            assertEquals(mounts, it.getString(0))
         }
         db.query("EXPLAIN QUERY PLAN SELECT * FROM message_node WHERE conversation_id = 'conversation' ORDER BY node_index").use {
             val details = buildList { while (it.moveToNext()) add(it.getString(it.getColumnIndexOrThrow("detail"))) }

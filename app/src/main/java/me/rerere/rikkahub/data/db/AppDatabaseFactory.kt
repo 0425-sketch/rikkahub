@@ -13,9 +13,9 @@ import me.rerere.rikkahub.data.db.migrations.Migration_15_16
 import me.rerere.rikkahub.data.db.migrations.Migration_27_28
 import me.rerere.rikkahub.data.db.migrations.Migration_30_31
 import me.rerere.rikkahub.data.db.migrations.Migration_32_33
-import me.rerere.rikkahub.data.db.migrations.personalMigrations
 import me.rerere.rikkahub.data.db.migrations.Migration_34_35
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
+import me.rerere.rikkahub.data.db.migrations.personalMigrations
 import java.io.File
 
 /** Shared schema, migrations and extensions for the app and staged backup validation. */

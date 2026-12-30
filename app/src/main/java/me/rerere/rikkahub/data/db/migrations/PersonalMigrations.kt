@@ -12,7 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 internal val personalMigrations = (33..36).map { from ->
     object : Migration(from, 37) {
         override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id_node_index` ON `message_node` (`conversation_id`, `node_index`)")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id_node_index` ON `message_node` (`conversation_id`, `node_index`)"
+            )
             db.execSQL("DROP INDEX IF EXISTS `index_message_node_conversation_id`")
             if ("preview" !in db.columnNames("ConversationEntity")) {
                 Migration_34_35.migrate(db)
@@ -32,11 +34,15 @@ internal val personalMigrations = (33..36).map { from ->
             // Only newly added flags can be inferred, and old zero counts remain unknown.
             if ("prompt_tokens_reported" !in usageColumns) {
                 db.execSQL("ALTER TABLE usage_record ADD COLUMN prompt_tokens_reported INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("UPDATE usage_record SET prompt_tokens_reported = CASE WHEN prompt_tokens > 0 THEN 1 ELSE 0 END")
+                db.execSQL(
+                    "UPDATE usage_record SET prompt_tokens_reported = CASE WHEN prompt_tokens > 0 THEN 1 ELSE 0 END"
+                )
             }
             if ("cached_tokens_reported" !in usageColumns) {
                 db.execSQL("ALTER TABLE usage_record ADD COLUMN cached_tokens_reported INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("UPDATE usage_record SET cached_tokens_reported = CASE WHEN cached_tokens > 0 THEN 1 ELSE 0 END")
+                db.execSQL(
+                    "UPDATE usage_record SET cached_tokens_reported = CASE WHEN cached_tokens > 0 THEN 1 ELSE 0 END"
+                )
             }
             if ("cache_write_tokens" !in usageColumns) {
                 db.execSQL("ALTER TABLE usage_record ADD COLUMN cache_write_tokens INTEGER")

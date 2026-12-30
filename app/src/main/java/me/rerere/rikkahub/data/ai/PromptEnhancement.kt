@@ -72,7 +72,9 @@ internal suspend fun enhancePrompt(
         outputModalities = listOf(Modality.TEXT),
         abilities = if (explicitEffort && ModelAbility.REASONING !in model.abilities) {
             model.abilities + ModelAbility.REASONING
-        } else model.abilities,
+        } else {
+            model.abilities
+        },
     )
     val result = generate(
         provider,

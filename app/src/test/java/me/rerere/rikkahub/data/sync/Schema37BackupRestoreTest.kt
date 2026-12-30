@@ -78,11 +78,17 @@ class Schema37BackupRestoreTest {
     }
 
     @Test fun original32Backup() = importBackup(ReleasedDatabase.ORIGINAL_32)
+
     @Test fun personal33BackupKeepsExplicitZeroAndUnknown() = importBackup(ReleasedDatabase.PERSONAL_33)
+
     @Test fun upstream33Backup() = importBackup(ReleasedDatabase.UPSTREAM_33)
+
     @Test fun upstream34BackupKeepsStorageMounts() = importBackup(ReleasedDatabase.UPSTREAM_34)
+
     @Test fun personalRelease1() = importBackup(ReleasedDatabase.PERSONAL_35)
+
     @Test fun upstream35() = importBackup(ReleasedDatabase.UPSTREAM_35)
+
     @Test fun upstream36() = importBackup(ReleasedDatabase.UPSTREAM_36)
 
     private fun importBackup(fixture: ReleasedDatabase) = runBlocking {
@@ -168,8 +174,13 @@ class Schema37BackupRestoreTest {
         try {
             val store = SettingsStore(context, appScope)
             store.update { settings }
-            val safeManager = BackupManager(context, { error("Settings-only export accessed Room") }, store, JsonInstant)
-            val exported = safeManager.prepareLocalBackup(includeDatabase = false, includeFiles = false, safeMode = true)
+            val safeManager =
+                BackupManager(context, { error("Settings-only export accessed Room") }, store, JsonInstant)
+            val exported = safeManager.prepareLocalBackup(
+                includeDatabase = false,
+                includeFiles = false,
+                safeMode = true
+            )
             ZipFile(exported.file).use { zip ->
                 val json = zip.getInputStream(zip.getEntry("settings.json")).bufferedReader().use { it.readText() }
                 assertFalse(json.contains("sample-device-token"))
@@ -207,16 +218,25 @@ class Schema37BackupRestoreTest {
 
     @Test fun safeFileExportRoundTripsOldGalleryAndMediaUsingOrdinaryRestore() = runBlocking {
         val originals = listOf(
-            "images/173_vendor/model_0.png", "images/new.png",
-            "media_creation/session/record/out_0.png", "media_creation/session/draft/asset.jpg",
+            "images/173_vendor/model_0.png",
+            "images/new.png",
+            "media_creation/session/record/out_0.png",
+            "media_creation/session/draft/asset.jpg",
         )
         val excluded = listOf(
-            "media_creation/session/record/out_1.mp4.part", "workspace/private", "upload/nested/ignored",
-            "datastore/settings.preferences_pb", "datastore/settings.preferences_pb.corrupt-1", "logs/error.log",
+            "media_creation/session/record/out_1.mp4.part",
+            "workspace/private",
+            "upload/nested/ignored",
+            "datastore/settings.preferences_pb",
+            "datastore/settings.preferences_pb.corrupt-1",
+            "logs/error.log",
         )
         val files = context.filesDir
         for (path in originals + excluded) {
-            File(files, path).run { parentFile!!.mkdirs(); writeText("synthetic $path") }
+            File(files, path).run {
+                parentFile!!.mkdirs()
+                writeText("synthetic $path")
+            }
         }
         Files.createSymbolicLink(File(files, "skills").toPath(), File(files, "workspace").toPath())
         Files.createSymbolicLink(File(files, "images/linked").toPath(), context.noBackupFilesDir.toPath())
@@ -225,7 +245,9 @@ class Schema37BackupRestoreTest {
         assertFalse(backup.hasDatabase)
         assertFalse(backup.hasSettings)
         assertEquals(originals.size, backup.attachmentCount)
-        ZipFile(backup.file).use { zip -> assertEquals(originals.toSet(), zip.entries().toList().map { it.name }.toSet()) }
+        ZipFile(backup.file).use { zip ->
+            assertEquals(originals.toSet(), zip.entries().toList().map { it.name }.toSet())
+        }
         originals.forEach { assertTrue(File(files, it).delete()) }
         manager.stageRestore(backup.file, includeDatabase = true, includeFiles = true)
         assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
@@ -251,7 +273,13 @@ class Schema37BackupRestoreTest {
         }
         damaged[offset] = 99
         archive.writeBytes(damaged)
-        val failure = runCatching { manager.stageRestore(archive, includeDatabase = true, includeFiles = true) }.exceptionOrNull()
+        val failure = runCatching {
+            manager.stageRestore(
+                archive,
+                includeDatabase = true,
+                includeFiles = true
+            )
+        }.exceptionOrNull()
         assertTrue(failure is Exception)
         assertFalse(File(context.noBackupFilesDir, "backup-restore/pending").exists())
         assertFalse(File(context.filesDir, "images/test.png").exists())
@@ -328,7 +356,9 @@ class Schema37BackupRestoreTest {
 
     private fun assertLiveIntact() {
         live.openHelper.readableDatabase.query("SELECT text FROM live_probe").use {
-            assertTrue(it.moveToFirst()); assertEquals("current data", it.getString(0)); assertFalse(it.moveToNext())
+            assertTrue(it.moveToFirst())
+            assertEquals("current data", it.getString(0))
+            assertFalse(it.moveToNext())
         }
     }
 }

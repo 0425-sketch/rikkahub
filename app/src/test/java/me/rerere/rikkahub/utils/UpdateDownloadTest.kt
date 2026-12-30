@@ -7,8 +7,8 @@ import me.rerere.rikkahub.AppScope
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,7 +28,8 @@ class UpdateDownloadTest {
 
     @Test
     fun debugDoesNotQueryThePublicReleaseFeed() = kotlinx.coroutines.runBlocking {
-        val checker = UpdateChecker(OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build(), scope)
+        val checker =
+            UpdateChecker(OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build(), scope)
         val state = checker.visibleUpdateState(flowOf(me.rerere.rikkahub.data.datastore.Settings())).first()
         assertEquals(UiState.Loading, state)
     }

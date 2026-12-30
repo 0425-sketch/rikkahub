@@ -154,7 +154,14 @@ class PromptEnhancementButtonTest {
                 single { ProviderManager(client, app) { _, _ -> error("Unexpected account request") } }
                 single { UsageRecorder(database.usageRecordDao(), scope) }
                 single { SoundEffectPlayer(app) }
-                single { FilesManager(app, FilesRepository(database.managedFileDao()), appScope, DocumentReader(app.cacheDir)) }
+                single {
+                    FilesManager(
+                        app,
+                        FilesRepository(database.managedFileDao()),
+                        appScope,
+                        DocumentReader(app.cacheDir)
+                    )
+                }
             })
         }
     }

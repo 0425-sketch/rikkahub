@@ -3,7 +3,6 @@ package me.rerere.rikkahub.utils
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,6 +26,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
@@ -87,7 +87,9 @@ class UpdateChecker(
             version = release.versionName,
             publishedAt = release.publishedAt,
             changelog = release.changelog,
-            downloads = listOf(UpdateDownload(release.apkName, release.apkUrl, release.apkSize.fileSizeToString(), release)),
+            downloads = listOf(
+                UpdateDownload(release.apkName, release.apkUrl, release.apkSize.fileSizeToString(), release)
+            ),
         )
     }
 

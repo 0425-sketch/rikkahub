@@ -29,11 +29,17 @@ class Schema37RoomTest {
     }
 
     @Test fun original32DirectUpgrade() = upgrade(ReleasedDatabase.ORIGINAL_32)
+
     @Test fun personal33DirectUpgrade() = upgrade(ReleasedDatabase.PERSONAL_33)
+
     @Test fun upstream33DirectUpgrade() = upgrade(ReleasedDatabase.UPSTREAM_33)
+
     @Test fun upstream34DirectUpgrade() = upgrade(ReleasedDatabase.UPSTREAM_34)
+
     @Test fun personalRelease1() = upgrade(ReleasedDatabase.PERSONAL_35)
+
     @Test fun upstream35() = upgrade(ReleasedDatabase.UPSTREAM_35)
+
     @Test fun upstream36() = upgrade(ReleasedDatabase.UPSTREAM_36)
 
     private fun upgrade(fixture: ReleasedDatabase) {
@@ -57,12 +63,17 @@ class Schema37RoomTest {
         try {
             val db = room.openHelper.writableDatabase
             assertTargetIdentity(db)
-            db.query("SELECT prompt_tokens_reported, cached_tokens_reported, cache_write_tokens FROM usage_record").close()
+            db.query(
+                "SELECT prompt_tokens_reported, cached_tokens_reported, cache_write_tokens FROM usage_record"
+            ).close()
             db.query("SELECT storage_mounts FROM workspaces").close()
             db.query("SELECT name FROM sqlite_master WHERE name='index_message_node_conversation_id_node_index'").use {
                 assertTrue(it.moveToFirst())
             }
-            db.query("SELECT count(*) FROM message_node").use { assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0)) }
+            db.query("SELECT count(*) FROM message_node").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
         } finally {
             room.close()
         }
