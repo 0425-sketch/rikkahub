@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 from apk import verify_signed
 from continuity import assert_identity, chat_hash
-from device import BASE_APK, PACKAGE
+from device import BASE_APK, PACKAGE, Device
 from instrument import expected_tests, outcomes
 from qa_fixture import NAME, PNG, chat_identity, recovery_copy, seed, verify_backup
 from replay import BRANCH, REPO, WORKFLOW, evidence, listing, stage_assets, successor_case, validate_listing
@@ -34,6 +34,31 @@ class LocalChecks(unittest.TestCase):
         self.path.write_text(FORMAT.format(failed=int("failure" in item), skipped=int("skipped" in item),
                                            item=item, name=name), encoding="utf-8")
         return collect(self.root, ["app"], flat=True)
+
+    def test_usage_screen_matches_each_signed_version(self):
+        class Sample(Device):
+            def __init__(self, values):
+                self.values = values
+
+            def tap(self, *args):
+                pass
+
+            wait = tap
+
+            def nodes(self):
+                return [{"text": text} for text in self.values]
+
+            def record(self, _, **fields):
+                self.result = fields
+
+        for version, expected, values in (
+            (210, 360, ["437", "At least 60 (partly unreported)", "At least 90 (partly unreported)", "25.0%",
+                        "only the 3 of 4 requests"]),
+            (211, 437, ["437", "60", "90", "20.6%"]),
+        ):
+            screen = Sample(values)
+            screen.statistics(version)
+            self.assertEqual(screen.result["denominator"], expected)
 
     def test_reject_missing_and_old(self):
         with self.assertRaises(ValueError):
