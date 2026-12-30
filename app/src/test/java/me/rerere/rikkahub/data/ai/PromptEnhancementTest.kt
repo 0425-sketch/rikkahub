@@ -114,6 +114,25 @@ class PromptEnhancementTest {
     }
 
     @Test
+    fun `explicit SIWC effort reaches Responses without editing the saved chat model`() = runBlocking {
+        val saved = model.copy(
+            providerOverwrite = null,
+            chatGPTCapabilities = ChatGPTModelCapabilities(reasoningEfforts = listOf("high")),
+        )
+        val account = ProviderSetting.ChatGPT(models = listOf(saved))
+        val current = settings.copy(
+            providers = listOf(account),
+            imageEnhancementThinkingBudget = ReasoningLevel.HIGH.budgetTokens,
+        )
+        enhancePrompt(current, PromptEnhancementMode.IMAGE, draft) { _, _, params ->
+            assertEquals(ReasoningLevel.HIGH, params.reasoningLevel)
+            assertTrue(ModelAbility.REASONING in params.model.abilities)
+            reply(UIMessagePart.Text("fixture"))
+        }
+        assertTrue(saved.abilities.isEmpty())
+    }
+
+    @Test
     fun `blank custom rules fall back independently`() = runBlocking {
         val blank = settings.copy(chatEnhancementPrompt = " \n", imageEnhancementPrompt = "")
         for ((mode, default) in listOf(

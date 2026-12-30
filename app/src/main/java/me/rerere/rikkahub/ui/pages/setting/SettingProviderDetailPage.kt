@@ -110,6 +110,8 @@ import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.account.preserveCredential
+import me.rerere.rikkahub.data.datastore.forCatalogSelection
+import me.rerere.rikkahub.data.datastore.withChatGPTModelCatalog
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
@@ -278,7 +280,10 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                     ProviderDetailTab.MODELS -> {
                         SettingProviderModelPage(
                             provider = provider,
-                            onEdit = onEdit
+                            onEdit = onEdit,
+                            onCatalogLoaded = { requested, models ->
+                                vm.updateSettings { it.withChatGPTModelCatalog(requested, models) }
+                            }
                         )
                     }
 
@@ -446,11 +451,13 @@ private fun SettingProviderConfigPage(
 @Composable
 private fun SettingProviderModelPage(
     provider: ProviderSetting,
-    onEdit: (ProviderSetting) -> Unit
+    onEdit: (ProviderSetting) -> Unit,
+    onCatalogLoaded: (ProviderSetting.ChatGPT, List<Model>) -> Unit,
 ) {
     ModelList(
         providerSetting = provider,
-        onUpdateProvider = onEdit
+        onUpdateProvider = onEdit,
+        onCatalogLoaded = onCatalogLoaded,
     )
 }
 
@@ -479,7 +486,8 @@ private fun SettingProviderAdvancedPage(
 @Composable
 private fun ModelList(
     providerSetting: ProviderSetting,
-    onUpdateProvider: (ProviderSetting) -> Unit
+    onUpdateProvider: (ProviderSetting) -> Unit,
+    onCatalogLoaded: (ProviderSetting.ChatGPT, List<Model>) -> Unit,
 ) {
     val providerManager = koinInject<ProviderManager>()
     // 增删、排序已添加的模型不影响远端列表，去掉 models 再作为 key，避免每次编辑都重新请求
@@ -490,7 +498,9 @@ private fun ModelList(
         value = try {
             val models = providerManager.getProviderByType(listKey)
                 .listModels(listKey)
+                .map { it.forCatalogSelection(listKey) }
                 .sortedBy { it.modelId }
+            if (listKey is ProviderSetting.ChatGPT) onCatalogLoaded(listKey, models)
             RemoteModels(models = models)
         } catch (e: CancellationException) {
             throw e
@@ -589,6 +599,7 @@ private fun ModelSettingsForm(
             model.copy(
                 modelId = id,
                 displayName = id,
+                chatGPTCapabilities = model.chatGPTCapabilities.takeIf { id == model.modelId },
                 inputModalities = inputModality,
                 outputModalities = outputModality,
                 abilities = abilities
@@ -765,18 +776,7 @@ private fun AddModelButton(
             remoteModels = remoteModels,
             onRefresh = onRefresh,
             selectedModels = selectedModels,
-            onModelSelected = { model ->
-                val inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
-                val outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
-                val abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
-                onAddModel(
-                    model.copy(
-                        inputModalities = inputModalities,
-                        outputModalities = outputModalities,
-                        abilities = abilities
-                    )
-                )
-            },
+            onModelSelected = onAddModel,
             onModelDeselected = { model ->
                 onRemoveModel(model)
             },
@@ -785,12 +785,6 @@ private fun AddModelButton(
                     parentProvider.copyProvider(
                         models = parentProvider.models + it.filter { model ->
                             parentProvider.models.none { existing -> existing.modelId == model.modelId }
-                        }.map { model ->
-                            model.copy(
-                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
-                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
-                            )
                         }
                     )
                 )
@@ -1041,18 +1035,11 @@ private fun ModelPicker(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        val modelMeta = remember(it) {
-                                            it.copy(
-                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
-                                                abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
-                                            )
-                                        }
                                         ModelModalityTag(
-                                            model = modelMeta,
+                                            model = it,
                                         )
                                         ModelAbilityTag(
-                                            model = modelMeta,
+                                            model = it,
                                         )
                                     }
                                 }
