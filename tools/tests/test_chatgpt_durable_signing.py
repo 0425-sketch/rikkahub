@@ -197,7 +197,13 @@ class DurableSigningTest(unittest.TestCase):
             env = {self.primary: "invalid-unused-primary", self.backup: self.encoded, "RUNNER_TEMP": str(root), "GITHUB_ENV": str(env_file), "GITHUB_SHA": "b" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
             def validate(bundle, key_bytes, pin, directory):
                 path = directory / "signer.p12"
-                signing.write_private(path, key_bytes)
+                # Check exclusive, owner-only creation even where stat() emulates Unix bits.
+                with mock.patch.object(os, "open", wraps=os.open) as opened:
+                    signing.write_private(path, key_bytes)
+                opened.assert_called_once_with(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with self.assertRaises(FileExistsError):
+                    signing.write_private(path, b"must not overwrite")
+                self.assertTrue(path.read_bytes() == key_bytes)
                 return path
             with mock.patch.object(signing, "validate_bundle", side_effect=validate) as validator, contextlib.redirect_stdout(io.StringIO()):
                 signing.restore(identity, output, "backup", environ=env)
@@ -207,7 +213,8 @@ class DurableSigningTest(unittest.TestCase):
             self.assertIn("CHATGPT_TEST_STORE_PASSWORD=" + self.bundle["store_password"], env_file.read_text())
             for private in (self.encoded, self.bundle["store_password"], self.bundle["key_password"], self.bundle["keystore_pkcs12_b64"]):
                 self.assertNotIn(private, json.dumps(receipt))
-            self.assertEqual(0o600, (next(root.glob("rikkahub-personal-signer-*")) / "signer.p12").stat().st_mode & 0o777)
+            if os.name == "posix":
+                self.assertEqual(0o600, (next(root.glob("rikkahub-personal-signer-*")) / "signer.p12").stat().st_mode & 0o777)
 
     def test_restore_failure_removes_partial_material_without_exporting_environment(self):
         with tempfile.TemporaryDirectory() as folder:

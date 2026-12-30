@@ -1,8 +1,10 @@
 # ChatGPT 官方 OAuth 迁移与 APK 交付进度
 
+本 fork 仅供个人自用，通过本仓库 GitHub Releases 的固定签名 ARM64 APK 覆盖更新。维护入口见[本地维护手册](local-maintenance.md)和[个人发布约定](personal-release.md)。本地开发、回归、设备验收和 GitHub 协调由本地 Codex 负责，正式签名与发布仍使用现有 Actions。以下按实际交付记录版本。工作区部署和无签名构建不会产生新的公开版本。
+
 ## Release 209（Release 1）· 210 / 3.3.0-personal.10
 
-本次正式版承接 Debug 209 的安装身份。功能基线为 `590dca0ef8ca2ea3b6d9bd45d345717e5294b013`，R8 Release 的构建提交为 `f7d267a21e9b95220014c6607e3602ef1470119c`。默认分支保留原有历史。今后维护者和普通用户共用同一稳定渠道。首发完成后已关闭迁移分支临时构建入口，后续只从默认分支手动准备和发布。 [维护和签名恢复步骤](personal-release.md)
+本次正式版承接 Debug 209 的安装身份。功能基线为 `590dca0ef8ca2ea3b6d9bd45d345717e5294b013`，R8 Release 的构建提交为 `f7d267a21e9b95220014c6607e3602ef1470119c`。默认分支保留原有历史。首发完成后已关闭迁移分支临时构建入口，后续只从默认分支手动准备和发布。 [维护和签名恢复步骤](personal-release.md)
 
 原始 Debug 209 与正式包均为 ARM64，包名 `me.rerere.rikkahub.personal`，APK 签名证书 SHA-256 为 `882c1cc87ccf36c2ac5eb178b8d8ef13ff74a3ac8b759b41aed6e48bddb4e1fd`。正式包 15,932,665 字节，SHA-256 为 `58f6e3933dcbec20567e0eac812bbe1e5591da94dafd07c4d6e543f76b57f8fb`。主、副备份在两台独立运行器恢复并验证，供公开下载的字节来自主签构建。[发布源码](https://github.com/0425-sketch/rikkahub/commit/f7d267a21e9b95220014c6607e3602ef1470119c) · [签名构建和测试](https://github.com/0425-sketch/rikkahub/actions/runs/45947662246)
 

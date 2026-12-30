@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Use Bash explicitly if the file was imported from a Windows worktree.
+set -euo pipefail
+export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
+export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$HOME/.android}"
+export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/build-tools/37.0.0:$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin"
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+tools="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+if [[ ! -f "$tools/verify.py" ]]; then
+    tools="$HOME/.local/share/rikkahub/bin"
+fi
+if [[ ${1:-} == help ]]; then set -- --help; fi
+exec "$HOME/.local/share/rikkahub/ci-python/bin/python" -X utf8 -B "$tools/verify.py" "$@"

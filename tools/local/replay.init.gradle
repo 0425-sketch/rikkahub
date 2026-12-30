@@ -1,0 +1,12 @@
+// Only this explicit replay invocation adds the local JVM test source.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            def src = new File(System.getenv('RH_QA_SOURCE'))
+            if (!new File(src, 'LocalReleaseReplayTest.kt').isFile()) {
+                throw new GradleException('Missing local Release test source')
+            }
+            project.android.sourceSets.getByName('test').kotlin.srcDir(src)
+        }
+    }
+}

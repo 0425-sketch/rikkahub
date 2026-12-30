@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import android.app.Application
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -36,10 +37,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
 
+// DataStore selects the file replacement API using SDK_INT. Exercise the supported Android path.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class SettingsStoreTest {
     @get:Rule
     val temp = TemporaryFolder()

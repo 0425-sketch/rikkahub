@@ -10,6 +10,7 @@ to a Gradle distribution's lib directory). No dependency download is performed.
 """
 
 import base64
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -203,10 +204,9 @@ class Schema35DatabaseTest(unittest.TestCase):
         expected = schema_of(SCHEMAS / "34.json")
         usage = next(e for e in schema_of(SCHEMAS / "33.json")["entities"] if e["tableName"] == "usage_record")
         expected["entities"] = [usage if e["tableName"] == "usage_record" else e for e in expected["entities"]]
-        db = sqlite3.connect(":memory:")
-        create_schema(db, expected)
-        cls.expected_structure = structure(db)
-        db.close()
+        with closing(sqlite3.connect(":memory:")) as db:
+            create_schema(db, expected)
+            cls.expected_structure = structure(db)
 
     @classmethod
     def tearDownClass(cls):
@@ -242,14 +242,15 @@ class Schema35DatabaseTest(unittest.TestCase):
     def direct_upgrade(self, source):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "live.db"
-            with sqlite3.connect(file) as db:
+            # The connection's own context manager commits/rolls back, but does not close it.
+            with closing(sqlite3.connect(file)) as db, db:
                 create_schema(db, schema_of(SOURCES[source]))
                 seed(db, source)
                 statements = self.migrate_and_validate(db)
                 self.assert_records(db, source)
                 if source == "personal33":
                     self.assertFalse(any("UPDATE usage_record" in sql for sql in statements))
-            with sqlite3.connect(file) as reopened:
+            with closing(sqlite3.connect(file)) as reopened, reopened:
                 self.assertEqual(35, reopened.execute("PRAGMA user_version").fetchone()[0])
                 self.assert_records(reopened, source)
 
@@ -258,12 +259,12 @@ class Schema35DatabaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             live, original, staged = [Path(directory) / name for name in ("live.db", "archive.db", "staged.db")]
             live.write_bytes(b"existing live database is untouched")
-            with sqlite3.connect(original) as db:
+            with closing(sqlite3.connect(original)) as db, db:
                 create_schema(db, schema_of(SOURCES[source]))
                 seed(db, source)
             before = original.read_bytes()
             shutil.copyfile(original, staged)
-            with sqlite3.connect(staged) as db:
+            with closing(sqlite3.connect(staged)) as db, db:
                 self.migrate_and_validate(db)
                 self.assert_records(db, source)
             self.assertEqual(before, original.read_bytes())
@@ -279,7 +280,7 @@ class Schema35DatabaseTest(unittest.TestCase):
     def test_staged_upstream34(self): self.staging_upgrade("upstream34")
 
     def test_invalid_schema_rolls_back_all_changes(self):
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db, db:
             create_schema(db, schema_of(SOURCES["upstream33"]))
             seed(db, "upstream33")
             db.execute("ALTER TABLE usage_record DROP COLUMN completion_tokens")
@@ -294,7 +295,7 @@ class Schema35DatabaseTest(unittest.TestCase):
     def test_generated_new_install_matches_migrations(self):
         path = SCHEMAS / "35.json"
         self.assertTrue(path.exists(), "Run the app KSP task to generate the real Room 35.json first")
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db, db:
             create_schema(db, schema_of(path))
             self.assertEqual(self.expected_structure, structure(db))
 

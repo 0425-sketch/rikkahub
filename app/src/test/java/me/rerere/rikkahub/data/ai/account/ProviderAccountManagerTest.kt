@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.account
 
+import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -17,6 +18,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.RSASSASigner
@@ -31,6 +35,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+// DataStore selects the file replacement API using SDK_INT. Exercise the supported Android path.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class ProviderAccountManagerTest {
     @get:Rule val temp = TemporaryFolder()
     @get:Rule val timeout: Timeout = Timeout.seconds(30)

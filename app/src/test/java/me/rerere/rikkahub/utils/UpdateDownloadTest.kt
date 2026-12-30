@@ -22,7 +22,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -65,7 +64,8 @@ class UpdateDownloadTest {
         val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         assertEquals(url, request.uri.toString())
         assertEquals(name, request.title.toString())
-        assertEquals(Uri.fromFile(File(directory, name)), request.destination)
+        // DownloadManager appends a URI path segment, including on a Windows test host.
+        assertEquals(Uri.fromFile(directory).buildUpon().appendPath(name).build(), request.destination)
         assertEquals("application/vnd.android.package-archive", request.mimeType.toString())
         assertEquals(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED, request.notificationVisibility)
 

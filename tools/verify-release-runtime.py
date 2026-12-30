@@ -1,6 +1,7 @@
 """Verify the GitHub Release dependency report, merged manifest and packaged Android runtime."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -59,9 +60,20 @@ def main():
     reject(dependencies, re.compile(rb"\bFAILED\b"), args.runtime_dependencies)
     reject(dependencies, DEPENDENCY, args.runtime_dependencies)
     check_manifest(args.merged_manifest.read_bytes(), args.merged_manifest)
-    manifest = subprocess.check_output(["apkanalyzer", "manifest", "print", args.apk])
+    # On Windows the SDK only supplies apkanalyzer.bat. Invoke its Java entry
+    # point directly so paths are arguments, not cmd.exe syntax, and XML is UTF-8.
+    if os.name == "nt":
+        sdk = args.build_tools.resolve().parents[1]
+        classpath = sdk / "cmdline-tools/latest/lib/apkanalyzer-classpath.jar"
+        analyzer = [Path(os.environ["JAVA_HOME"]) / "bin/java.exe",
+                    f"-Dcom.android.sdklib.toolsdir={classpath.parent.parent}",
+                    "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+                    "-classpath", classpath, "com.android.tools.apk.analyzer.ApkAnalyzerCli"]
+    else:
+        analyzer = ["apkanalyzer"]
+    manifest = subprocess.check_output([*analyzer, "manifest", "print", args.apk])
     check_manifest(manifest, "APK manifest")
-    aapt = args.build_tools / "aapt2"
+    aapt = args.build_tools / ("aapt2.exe" if os.name == "nt" else "aapt2")
     badging = subprocess.check_output([aapt, "dump", "badging", args.apk]).decode().splitlines()
     if "application-label:'RikkaHub Personal'" not in badging or "application-label-zh:'RikkaHub 自用'" not in badging:
         raise SystemExit("APK display name does not match the installed personal application")
