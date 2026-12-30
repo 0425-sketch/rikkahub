@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/icon.png" alt="App 图标" width="100" />
-  <h1>RikkaHub</h1>
+  <h1>RikkaHub Personal</h1>
 
 一个原生Android LLM 聊天客户端，支持切换不同的供应商进行聊天 🤖💬
 
@@ -15,17 +15,11 @@
 </div>
 
 
-## 🚀 下载
+## 自用版更新
 
-🔗 [前往官网下载](https://rikka-ai.com/download)（推荐）
+[GitHub Releases](https://github.com/0425-sketch/rikkahub/releases/latest) · [Release 2](docs/release-2.md)
 
-🔗 [前往 Google Play 下载](https://play.google.com/store/apps/details?id=me.rerere.rikkahub)
-
-> [!WARNING]
-> RikkaHub 存在许多 fork 版本，fork 版本出现问题与 RikkaHub 无关，请谨慎使用 fork 版本，避免隐私泄露或者过度索要权限问题。
-
-> <a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub"><img src="docs/sponsors/miyu.png" alt="MIYU's AI" width="20" /></a> <b><a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub">MIYU's AI</a></b> · <sub>赞助商</sub><br />
-> <sub><b>0.04 倍率不降智 GPT</b>，<b>0.65 倍率满血 CC Max</b>，散客可用。注册可申请试用额度 👉 <a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub">立即体验</a></sub>
+在已安装的自用版中检查更新，或下载固定签名的 ARM64 APK 并选择更新。保留原安装和应用数据。ChatGPT 可能需要重新登录。
 
 ## 💖 赞助商
 
@@ -78,8 +72,7 @@
 - [Okhttp](https://square.github.io/okhttp/) (HTTP 客户端)
 - [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (Json序列化)
 
-> [!TIP]
-> 你需要在 `app` 文件夹下添加 `google-services.json` 文件才能构建应用。
+[自用版构建与验证](docs/local-maintenance.md) · [ARM64 APK](docs/personal-release.md)
 
 ## 💰 捐赠
 

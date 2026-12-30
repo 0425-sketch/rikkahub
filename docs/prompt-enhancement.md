@@ -1,6 +1,6 @@
-# 提示词增强 · 自用版完工说明
+# 自用版提示词增强
 
-本说明对应 **207 / 3.3.0-personal.7**。从 206 升级后，可以在聊天侧栏单独增强提示词，也可以给聊天和生图分别选择思考档位。
+Release 2 继续沿用已选的模型、规则与思考档位。使用 ChatGPT 的模型时，如需重新登录，请先完成账号授权。
 
 ## 在哪里用
 
@@ -83,37 +83,3 @@ Write natural, concrete directions. Keep deliberate simplicity, empty space, rou
 | [默认界面文案](../app/src/main/res/values/strings.xml) | 保存相同操作的英文文字，供默认语言界面使用。 |
 
 以后同步上游时，最值得先看聊天工具栏和聊天草稿的发送、替换入口，其次是媒体输入框和媒体草稿的载入、复用入口。这些地方决定按钮放在哪里，以及旧结果什么时候作废。如果上游改版默认模型设置，再核对「模型」「提示词」两个标签和模型选择列表。这次新增的侧栏入口还涉及聊天抽屉和导航路由。如果上游更换了翻译用的档位选择器，聊天和生图两项也要核对。
-
-## 本次验证
-
-GitHub Debug 版的 Kotlin 编译通过。本轮选跑 16 个测试类，**92 项通过，0 项失败、0 项跳过**。编译后的聊天默认规则和生图默认规则也已与提供的英文分别逐字节比对，五段和六段文字均完全相同。
-
-| 核对的操作 | 实际结果 |
-| --- | --- |
-| 在设置页给同一模型分别选档 | 轻度和中度独立生效。换到只支持轻度的模型后，生图一栏提示原档位不兼容。只重置生图，聊天仍保留轻度。 |
-| 在三个实际界面点击增强，把请求送到本地模拟服务 | 聊天框和侧栏窗口均发送聊天规则和 `low`，OpenAI Platform 生图框发送生图规则和 `medium`。三次用的是同一文本模型。另测了 ChatGPT 账号模型的请求，升级后尚未选档时仍采用原有请求行为。 |
-| 在独立窗口粘贴、增强、继续编辑、一键复制 | 等待时重复点击只收到一次请求。中途编辑会使旧结果作废。结果与原文分开，复制出的多行文字和缩进完整。 |
-| 继续用原有输入框、覆盖读取旧设置、恢复旧备份 | 检查了草稿回填、撤销、迟到回复、空结果与失败处理，以及生图参考图和参数保留。两份旧默认分别迁移，自定义文字的空格和换行可保留。另回归了 OpenAI Platform 原有图片编辑和流式预览。 |
-
-上述界面测试使用模拟 Android 和模拟模型回复。聊天侧栏的菜单位置与导航目标另按源码核对。真实手机跨 App 使用剪贴板、竖屏键盘遮挡、从已安装 206 覆盖升级和真实 Neon 的改写效果，留到装机后验证。签名发布与旧版更新检查另记在[自用版交接记录](chatgpt-oauth-progress.md)。
-
-## 206 首次交付的验证记录
-
-- 自用 GitHub Debug 变体的 Kotlin 编译通过，执行的是 `:app:compileGithubDebugKotlin`。
-- `:app:testGithubDebugUnitTest` 206 首次交付时选跑 9 个测试类，最终 **37 项通过，0 项失败、0 项错误、0 项跳过**。下表是最终一次执行的分项结果。
-- 15 个新增的界面词条已逐一核对，中英文资源都有对应文字。源码差异空白检查通过。
-- 没有运行应用 APK 装配、签名、发布任务或 GitHub 工作流，没有生成可安装 APK。Android 构建工具检查语言资源时生成过临时 `res.apk`，只含资源表和清单，不能安装成应用。以上是 205 基线上的功能验证。206 的签名发布与覆盖更新验证另记在[自用版交接记录](chatgpt-oauth-progress.md)。
-
-| 测试文件 | 通过项数 | 实际查了什么 |
-| --- | ---: | --- |
-| [PromptEnhancementTest.kt](../app/src/test/java/me/rerere/rikkahub/data/ai/PromptEnhancementTest.kt) | 6 | 聊天和生图分别取各自的规则，只送规则和草稿文字，并处理不合适的模型、空回复及请求错误。 |
-| [SettingsFieldsTest.kt](../app/src/test/java/me/rerere/rikkahub/data/datastore/SettingsFieldsTest.kt) | 8 | 校验旧设置缺少新增项时采用默认值，并检查每个设置项都能单独读写。 |
-| [SettingsStoreTest.kt](../app/src/test/java/me/rerere/rikkahub/data/datastore/SettingsStoreTest.kt) | 1 | 选跑了增强设置用例，关闭再重开临时设置文件，核对模型、两份规则和分别重置的结果。 |
-| [PromptEnhancementButtonTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/components/ai/PromptEnhancementButtonTest.kt) | 1 | 在 360dp 宽的模拟安卓界面点生产按钮，用本地模拟回复走完等待时输入、查看、采用和撤销。 |
-| [PromptEnhancementDraftTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/components/ai/PromptEnhancementDraftTest.kt) | 10 | 检查空白和重复点击、精确保留换行、编辑后又改回、冲突采用或放弃、失败重试、换草稿和迟到回复。 |
-| [ChatInputStateTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt) | 8 | 检查聊天草稿的识别、文字修改、附件和历史消息编辑，含增强与撤销后图片和原文仍在。 |
-| [MediaPromptEnhancementTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/pages/mediacreation/MediaPromptEnhancementTest.kt) | 1 | 在真实媒体草稿管理代码和临时数据库上检查 OpenAI Platform 草稿。增强和撤销保留参考图版本、所选模型、参数和编辑目标，重新载入同一历史草稿也能挡住旧结果。 |
-| [PlatformEditWorkflowTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/pages/mediacreation/PlatformEditWorkflowTest.kt) | 1 | 用模拟图片服务重跑原有的选图、遮罩编辑与恢复配色流程。 |
-| [PlatformStreamingTimelineTest.kt](../app/src/test/java/me/rerere/rikkahub/ui/pages/mediacreation/PlatformStreamingTimelineTest.kt) | 1 | 用模拟图片流重跑原有预览卡片和最终图展示流程。早期一次等待「生成中」超时，最后一次原测试完整通过。 |
-
-**留待安装后体验**　手机竖屏上按钮是否好找、是否顺手，真实键盘或语音输入的手感，以及你所选文本模型对长口述、局部改图和历史指代的实际改写质量。自动检查使用本地模拟模型回复，功能验证没有连接你的真实账号、使用真实图片额度，或在手机上安装和验证覆盖更新。

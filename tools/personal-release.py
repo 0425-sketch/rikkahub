@@ -271,12 +271,15 @@ def stage_notes(metadata, apk_name):
     source, tag = metadata["source_commit"], metadata["tag"]
     if RELEASE_NUMBER == 1:
         summary = "这是以 Debug 209 为功能基线的第一次正式发布。已安装 Debug 209 的用户请在聊天侧栏检查更新，下载后按 Android 提示覆盖安装。聊天、设置和本地统计沿用原安装的数据。今后此渠道只发布正式 Release。"
+    elif RELEASE_NUMBER == 2:
+        summary = ("基于上游 3.5.0，保留 OpenAI Platform 图像生成与编辑、聊天和生图提示词增强。"
+                   "请直接覆盖更新，保留原安装和数据。ChatGPT 已切换到上游登录流程，可能需要重新登录。")
     else:
         summary = "在聊天侧栏检查更新，下载后按 Android 提示覆盖安装。"
     return (f"{TITLE}\n\nRikkaHub 非官方个人维护版。{summary}\n\n"
-            f"[新用户下载 ARM64 APK](https://github.com/{REPO}/releases/download/{tag}/{apk_name})\n\n"
+            f"[下载自用版 ARM64 APK](https://github.com/{REPO}/releases/download/{tag}/{apk_name})\n\n"
             f"安装版本 `{VERSION_NAME}`（versionCode {VERSION_CODE}）\n\n"
-            f"[Debug 209 基线 `{BASELINE_SHA}`](https://github.com/{REPO}/commit/{BASELINE_SHA})\n\n"
+            f"[Debug 209 签名来源 `{BASELINE_SHA}`](https://github.com/{REPO}/commit/{BASELINE_SHA})\n\n"
             f"[本次构建提交 `{source}`](https://github.com/{REPO}/commit/{source}) · [构建记录]({metadata['actions_url']})\n\n"
             f"APK SHA-256 `{metadata['apk_sha256']}`\n\n<!-- rikkahub-personal-version-code: {VERSION_CODE} -->\n")
 

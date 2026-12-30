@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/icon.png" alt="App Icon" width="100" />
-  <h1>RikkaHub</h1>
+  <h1>RikkaHub Personal</h1>
 
 A native Android LLM chat client that supports switching between different providers for
 conversations 🤖💬
@@ -14,17 +14,11 @@ Click to join our Discord server 👉 [【RikkaHub】](https://discord.gg/9weBqx
   <img src="docs/img/poster.png" alt="RikkaHub" width="800" />
 </div>
 
-## 🚀 Download
+## Personal updates
 
-🔗 [Download from Website](https://rikka-ai.com/download) (Recommended)
+[GitHub Releases](https://github.com/0425-sketch/rikkahub/releases/latest) · [Release 2](docs/release-2.md)
 
-🔗 [Download from Google Play](https://play.google.com/store/apps/details?id=me.rerere.rikkahub)
-
-> [!WARNING]
-> There are many forked versions of RikkaHub. Issues with forks are unrelated to RikkaHub, so please use forks with caution to avoid privacy leaks or excessive permission requests.
-
-> <a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub"><img src="docs/sponsors/miyu.png" alt="MIYU's AI" width="20" /></a> <b><a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub">MIYU's AI</a></b> · <sub>Sponsor</sub><br />
-> <sub><b>0.04 倍率不降智 GPT</b>，<b>0.65 倍率满血 CC Max</b>，散客可用。注册可申请试用额度 👉 <a href="https://sub2api.sin.fan/?utm_source=github&utm_medium=sponsor&utm_campaign=rikkahub">立即体验</a></sub>
+Install the fixed-signature ARM64 APK over the existing personal installation. Keep the app and its data in place. ChatGPT may ask you to sign in again.
 
 ## 💖 Sponsors
 
@@ -77,8 +71,7 @@ Technology stack documentation:
 - [Okhttp](https://square.github.io/okhttp/) (HTTP client)
 - [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (JSON serialization)
 
-> [!TIP]
-> You need a `google-services.json` file at `app` folder to build the app.
+[Personal build and verification](docs/local-maintenance.md) · [ARM64 APK](docs/personal-release.md)
 
 ## 💰 Donate
 

@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.provider.ChatGPTRegistration
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.OAuthCredential
@@ -80,9 +81,12 @@ class PlatformEditWorkflowTest {
             File(app.cacheDir, "images.preferences_pb")
         }, diskScope)
         val vision = Model(modelId = "vision-fixture", inputModalities = listOf(Modality.TEXT, Modality.IMAGE))
-        val credential = OAuthCredential(accessToken = "plan-fixture", clientId = "fixture", protocolVersion = 1,
-            issuer = "https://auth.openai.com", subject = "test", grantedScopes = setOf("chatgpt.tokens.use.direct"))
-        val account = ProviderSetting.ChatGPT(credential = credential, models = listOf(vision))
+        val credential = OAuthCredential(accessToken = "plan-fixture")
+        val account = ProviderSetting.ChatGPT(
+            credential = credential,
+            registration = ChatGPTRegistration("fixture", subject = "test"),
+            models = listOf(vision),
+        )
         val platform = MediaGenerationProviderSetting.OpenAIPlatform(apiKey = "platform-fixture", historyModelId = vision.id)
         val seeds = listOf(Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW).map(::png)
         val uploads = CopyOnWriteArrayList<EditUpload>()

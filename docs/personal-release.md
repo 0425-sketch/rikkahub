@@ -2,7 +2,7 @@
 
 ## 安装身份
 
-Debug 209 是最后一个公开的 Debug 版本。第一次正式版的标题为「RikkaHub Release 209（Release 1）」，功能基线是 `590dca0ef8ca2ea3b6d9bd45d345717e5294b013`。Android 安装版本从 `209 / 3.3.0-personal.9` 增至 `210 / 3.3.0-personal.10`。新旧 APK 的包名均须为 `me.rerere.rikkahub.personal`，签名证书 SHA-256 均须为 `882c1cc87ccf36c2ac5eb178b8d8ef13ff74a3ac8b759b41aed6e48bddb4e1fd`。Android 据此原地升级，同一用户下沿用原 UID、数据目录和 Android Keystore。FileProvider 仍为 `me.rerere.rikkahub.personal.fileprovider`，SIWC 本地安装标识仍在 `noBackupFilesDir/chatgpt-host-id`。
+Debug 209 是最后一个公开的 Debug 版本。第一次正式版的标题为「RikkaHub Release 209（Release 1）」，功能基线是 `590dca0ef8ca2ea3b6d9bd45d345717e5294b013`。Android 安装版本从 `209 / 3.3.0-personal.9` 增至 `210 / 3.3.0-personal.10`。新旧 APK 的包名均须为 `me.rerere.rikkahub.personal`，签名证书 SHA-256 均须为 `882c1cc87ccf36c2ac5eb178b8d8ef13ff74a3ac8b759b41aed6e48bddb4e1fd`。Android 据此原地升级，同一用户下沿用原 UID、数据目录和 Android Keystore。FileProvider 仍为 `me.rerere.rikkahub.personal.fileprovider`，Release 2 将合法的旧 `chatgpt-host-id` 复制到上游使用的 `noBackupFilesDir/chatgpt_agent_host_id`，保留原文件和已有的新标识。升级后 ChatGPT 可能需要重新登录。
 
 固定签名、个人版本字段和应用名由 `githubDebug` 交接给 `githubRelease`。日常构建与复验见[本地维护手册](local-maintenance.md)。[Debug 209](https://github.com/0425-sketch/rikkahub/releases/tag/custom-3.3.0-personal-590dca0ef8ca-45763808599-1) 及其附件保留在历史发布页，供工作流核验签名来源。勿删除、替换或继续分发旧包。
 
@@ -14,7 +14,7 @@ Debug 209 是最后一个公开的 Debug 版本。第一次正式版的标题为
 
 取得本次 `stage` 授权后再制作候选。发布前完成[设备验收清单](local-device-qa.md)，另行取得针对已验收主包的 `publish` 授权。任一包、运行号、尝试次数、提交或摘要不一致都应暂停，重新核对。旧草稿、备用恢复包与第二跳后继均不可作为上线主包。
 
-1. 在默认分支 `custom-3.2.0` 的发布提交更新 `gradle.properties` 中的 `personalVersionCode` 与 `personalVersionName`。先核对同包名的公开版本和日用设备已安装版本。版本码须高于两者，版本名沿用 `X.Y.Z-personal.N` 并递增。例如从 `210 / 3.3.0-personal.10` 继续同一基线且无其他发布时，下一版可用 `211 / 3.3.0-personal.11`。
+1. 在默认分支 `custom-3.2.0` 的发布提交更新 `gradle.properties` 中的 `personalVersionCode` 与 `personalVersionName`。先核对同包名的公开版本和日用设备已安装版本。版本码须高于两者，版本名沿用 `X.Y.Z-personal.N` 并递增。Release 2 从 `210 / 3.3.0-personal.10` 升级至 `211 / 3.5.0-personal.11`。
 2. 在 Actions 手动打开 **Personal Release · stage or publish a tested ARM64 APK**，选择默认分支及 `stage`。两台干净的 GitHub 托管运行器分别下载并核验原始 209，恢复固定签名，构建优化后的 GitHub Release。候选、备用恢复校验用 APK 和高一版的升级测试包暂存在仅仓库协作者可见的 `qa-personal-<run>-<attempt>` 草稿。该草稿由工作流管理。正常推送代码不会启动 APK 发布流程。
 3. 在独立测试设备上用原始已发布版本建立虚构聊天、图片、记忆、设置和用量。在受控测试源按草稿中的正式元数据测试发现与下载，对照主候选的 SHA-256，再覆盖安装并检查保留的数据。用高一版的非公开候选从正式包再走一次发现、下载、系统安装和数据复核。记录包名、签名、版本、数据验证、测试源和实际用到的服务。
 4. 验收通过后，在同一构建提交的默认分支再次运行该工作流，选择 `publish`，填写原始 `stage_run`、`stage_attempt` 和已在设备上验收的主 APK 的 `tested_sha256`。工作流复用该 APK，验证两次独立恢复，上传 APK、校验和、恢复证明及构建证明，正式发布为 Latest 并回读。随后使用原始旧版复核线上发现、下载与系统覆盖安装。

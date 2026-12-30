@@ -2,7 +2,7 @@
 
 ## 新会话先核实现场
 
-1. 读根目录 `AGENTS.md`、[交付进度](chatgpt-oauth-progress.md)首节、[个人发布约定](personal-release.md)和[设备验收手册](local-device-qa.md)。区分这次任务的授权、历史做法和未来计划。找到本机专用记录时，核对日期、源提交和未提交内容。
+1. 读根目录 `AGENTS.md`、[交付进度](release-2.md)首节、[个人发布约定](personal-release.md)和[设备验收手册](local-device-qa.md)。区分这次任务的授权、历史做法和未来计划。找到本机专用记录时，核对日期、源提交和未提交内容。
 2. 在项目根执行以下只读检查。`doctor` 默认离线，不启动 adb。`--online` 对照公开仓库默认分支的 HEAD。`--github` 需已获授权的 GitHub CLI，会向 GitHub 查询账号是否匹配、权限、工作流与第一页草稿数。它不测试写入或触发工作流。若需重新登录，先告知用户，由用户完成授权。不要显示令牌或复制凭据到 WSL。
 
 ```powershell
