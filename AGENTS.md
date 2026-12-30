@@ -1,6 +1,6 @@
 # RikkaHub 个人自用 fork 维护指南
 
-**本 fork 仅供仓库所有者个人使用。唯一交付方式是通过本仓库的 GitHub Releases 发布固定签名的 ARM64 `githubRelease` APK，覆盖更新原应用，保留账号、聊天记录、媒体和设置。**
+**本 fork 仅供仓库所有者个人使用。唯一交付方式是通过本仓库的 GitHub Releases 发布固定签名的 ARM64 `githubRelease` APK，覆盖更新原应用，保留聊天记录、媒体、记忆和设置。ChatGPT 使用上游 SIWC，升级后可能需要重新登录。**
 
 本地 Codex 负责开发、审查、整合、构建、测试、排障和验收，协调现有 GitHub Actions 完成获准的签名与发布。无需云端 Codex。即使仓库和 Release 公开可见，也只按个人使用需求维护。其他用户支持、商店分发和上游发版均不在维护范围内。
 
@@ -14,7 +14,9 @@
 
 ## 新会话接手
 
-1. 先读[主交接记录](docs/release-2.md)顶部、[本地维护手册](docs/local-maintenance.md)和[个人发布约定](docs/personal-release.md)。接续本机任务时，从 `%USERPROFILE%\AppData\Local\RikkaHubSetup\handover-*\` 查阅最新的 `RESUME.md` 和验收报告。历史任务、计划和授权只用于了解背景。
+**[Release 2 交接](docs/release-2.md)** 记录了 2026-12-30 的正式发布。`211 / 3.5.0-personal.11` 构建于 `c5d8ed4e`，已从公开 210 [实测应用内覆盖升级](docs/release-2.md#线上覆盖升级验收)。旧 14 项计划已作废，本次签名和发布已结束。无需重发 211，也不要复用本轮授权。
+
+1. 先读[源码基线与个人改动](docs/release-2.md#源码基线与个人改动)、[本地维护手册](docs/local-maintenance.md)和[个人发布约定](docs/personal-release.md)。接续本机任务时，从 `%USERPROFILE%\AppData\Local\RikkaHubSetup\handover-*\` 查阅最新的 `RESUME.md` 和验收报告。历史任务、计划和授权只用于了解背景。
 2. 用 `git --no-optional-locks status --short --branch --untracked-files=all`、`git rev-parse HEAD`、`git diff --stat`、`git diff --cached --stat` 和 `git worktree list` 核对现场，包括未跟踪文件。确认远端读写目标、跟踪关系和实际默认分支。新开发以个人仓库默认分支的最新提交为起点。有未提交工作、分叉或远端变化时先比较并保留现场，禁止直接重置或覆盖。
 3. 进入子目录先读适用的 `AGENTS.md`。若 Windows 上 `web-ui/AGENTS.md` 仅含链接目标，继续读 [web-ui/CLAUDE.md](web-ui/CLAUDE.md)。隔离副本的远端可能指向本机，勿从副本推送。若本地手册或 `tools/local/` 缺失，先核对 Windows 主仓及本机交接记录。
 4. 额外权限按全局 `AGENTS.md` 用简体中文事先说明范围与风险并申请。重启、账号登录和设备操作前先告知用户。不得在对话、日志或提交中暴露凭据、授权码、私钥、真实聊天或个人备份。测试使用合成数据，设备操作只指定本项目的隔离模拟器，避免触及日用手机。
@@ -22,13 +24,13 @@
 ## 区分上游实现与个人改动
 
 - Release 2 直接从[上游 3.5.0 正式标签](https://github.com/rikkahub/rikkahub/tree/94a1c7f2e6b99ed03b3127b3f95956f9409e10ba)开始。登录、注册、刷新、撤销、会话请求和工具路由跟随上游。模型目录只额外保存增强界面要用的思考档位。
-- 个人功能为 [OpenAI Platform 图像](mediagen/README.md)和[提示词增强](docs/prompt-enhancement.md)。保留个人安装与更新、数据迁移、恢复和凭据脱敏。Release 1 历史在原分支提交 `859ac94e`，旧版诊断、搜索和登录实现仅用于追溯。
+- 个人功能为 [OpenAI Platform 图像](mediagen/README.md)和[提示词增强](docs/prompt-enhancement.md)。保留个人安装与更新、数据迁移、恢复和凭据脱敏。公开 Release 1 来自 `f7d267a2`。`859ac94e` 是移植时的旧个人分支头，旧版诊断、搜索和登录实现仅用于追溯。
 - **个人版新增的交付流程**包括固定签名恢复、自用版本管理和应用内更新。工作流配套脚本有 `tools/personal-release.py`、`tools/chatgpt-signing.py`、`tools/release_delivery.py` 和 `tools/verify-release-runtime.py`。`tools/local/` 服务于本地维护。
-- **已移除的集成**包括 Google Services 构建插件、Firebase Analytics 和 Crashlytics。不要按旧指南补回插件、依赖或 `google-services.json`。`ai` 中的 Google/Gemini 模型接入是独立功能，应保留。
+- **已移除的集成**包括 Google Services 构建插件、Firebase Analytics 和 Crashlytics。不要按旧指南补回插件、依赖、`google-services.json`、通用发布工作流、Play AAB 或双渠道配置。`ai` 中的 Google/Gemini 模型接入是独立功能，应保留。
 
 ### 整合上游
 
-收到整合任务后，核实目标正式标签及完整提交，并从合并历史确认上次整合的上游提交。Release 2 的上游起点为 `94a1c7f2`。每次重新核实基线，不自动跟进上游分支头。
+收到整合任务后，核实目标正式标签及完整提交，并从合并历史确认上次整合的上游提交。以 Release 2 为起点时，用 `94a1c7f2` 比较上游差异，用 `c5d8ed4e` 查 211 的发布源码，再查默认分支上后续提交。每次重新核实基线，不自动跟进上游分支头。
 
 1. 以上次整合的上游提交为共同基线。用 `git diff <基线> HEAD -- <路径>` 查个人改动，用 `git diff <基线> <目标> -- <路径>` 查上游变化。结合 `git log -- <路径>` 追溯意图，另查暂存、未暂存和新增文件。
 2. 按功能逐项合并。即使 Git 自动合并成功，也要检查行为是否改变。重点复核本指南、签名与版本、更新来源、依赖、会话、迁移、备份和下列个人功能。保留用户已选的设置，避免新默认值覆盖。不要整份覆盖双方都改过的文件或恢复已移除的服务。
@@ -83,4 +85,4 @@ Windows 主仓用于开发。先在根目录运行 `.\tools\local\RikkaHub.cmd d
 
 1. 获准 `stage` 后核对提交、主备两次独立签名恢复和草稿附件。草稿仅供验收，应用不会从公开更新源发现它。
 2. 按设备手册用合成数据，在受控更新源连续实测「已发布版 → 主候选 → 高一版的非公开后继」。每次都要经过应用内发现、下载和系统覆盖安装，复核 UID、首次安装时间、登录标识、聊天、图片、设置与用量。脚本回放或同版本覆盖不能替代两次升级。
-3. 验收通过并另获 `publish` 授权后，核对同一提交、`stage_run`、`stage_attempt` 和主候选的 `tested_sha256`。只发布实际验收的主 APK 原件，禁止重建或改用备用包、后继包。发布后回读 Latest 的 APK、`.sha256`、`build-provenance.json` 与 `signing-restoration-verification.json`，从原公开版复验线上更新。
+3. 验收通过并另获 `publish` 授权后，核对同一提交、`stage_run`、`stage_attempt` 和主候选的 `tested_sha256`。只发布实际验收的主 APK 原件，禁止重建或改用备用包、后继包。发布后回读 Latest 的 APK、`.sha256`、`build-provenance.json` 与 `signing-restoration-verification.json`，从原公开版复验线上更新。将发布标签、构建提交、运行号和尝试次数、主包摘要、线上升级结果与未验证项同步到交接记录，更新“新会话接手”中的入口。

@@ -2,23 +2,47 @@
 
 ## 新会话先核实现场
 
-1. 读根目录 `AGENTS.md`、[交付进度](release-2.md)首节、[个人发布约定](personal-release.md)和[设备验收手册](local-device-qa.md)。区分这次任务的授权、历史做法和未来计划。找到本机专用记录时，核对日期、源提交和未提交内容。
+1. 读根目录 [AGENTS.md](../AGENTS.md)、[Release 2 交接](release-2.md)首节、[个人发布约定](personal-release.md)和[设备验收手册](local-device-qa.md)。区分这次任务的授权、历史做法和未来计划。找到本机专用记录时，核对日期、源提交和未提交内容。
 2. 在项目根执行以下只读检查。`doctor` 默认离线，不启动 adb。`--online` 对照公开仓库默认分支的 HEAD。`--github` 需已获授权的 GitHub CLI，会向 GitHub 查询账号是否匹配、权限、工作流与第一页草稿数。它不测试写入或触发工作流。若需重新登录，先告知用户，由用户完成授权。不要显示令牌或复制凭据到 WSL。
 
 ```powershell
-git --no-optional-locks status --short --branch
+git --no-optional-locks status --short --branch --untracked-files=all
 git rev-parse HEAD
+git branch -vv
+git remote get-url --all origin
+git remote get-url --push --all origin
 git diff --stat
 git diff --cached --stat
 git worktree list
 .\tools\local\RikkaHub.cmd doctor
+
+# 需要联网时核实远端，先确认 origin 的读取和推送均指向个人 fork
+git ls-remote --symref origin HEAD refs/heads/custom-3.2.0
 .\tools\local\RikkaHub.cmd doctor --online --github
+gh release view --repo 0425-sketch/rikkahub --json tagName,targetCommitish,isDraft,isPrerelease,url
 ```
 
 3. 开发主仓应为 `0425-sketch/rikkahub`，接手时默认分支为 `custom-3.2.0`。独立副本的 origin 可能指向本机，勿在这些副本推送。核对 Git 作者、提交者、远端读取与推送目标、主仓分支跟踪、`origin/master` 和 GitHub 最新公开交付。存量改动、额外远端地址、远端前进或历史分叉均应先分析。不要覆盖未提交工作、重置分支、删除旧报告或用新构建冲掉旧证据。
 4. 记录当前工作起点、用户本轮允许的操作、待验收项和最后一个可复现命令。只在获准范围内同步、切换和写入。不要把私密工作日志、扫码信息、授权码、账号配置、真实备份或签名材料加入项目。需要额外权限时遵守全局说明规则。
 
 沙盒有时能读取公开 Git 分支，却不能访问 Windows 凭据管理器。如果 `--github` 单独失败，先按全局权限规则在普通用户环境复核现有授权，避免把沙盒限制误判为需要重新登录。GitHub CLI 和本仓库专用 HTTPS 凭据助手均使用 Windows 账号下的现有登录，本地验证副本和 WSL 不需要复制凭据。
+
+## 从 Release 2 继续开发
+
+[上游标签、个人旧分支、开发分支和发布提交](release-2.md#源码基线与个人改动)各有用途。先比较本地与远端默认分支，保留未提交工作。核对公开标签与 `build-provenance.json` 的 `source_commit`。发布之后默认分支可以有交接文档等新提交，勿将分支回退到发布提交。`origin/master` 只用于 Spotless 比较。
+
+在有完整历史的主仓中，用以下只读命令复核 211。前两行需联网。若本地缺少标签或提交，先核实远端仓库和目标对象。
+
+```powershell
+git ls-remote https://github.com/rikkahub/rikkahub.git 'refs/tags/3.5.0' 'refs/tags/3.5.0^{}'
+git ls-remote origin refs/tags/custom-3.5.0-personal-c5d8ed4e22f2-52696159267-1
+git rev-parse '3.5.0^{commit}'
+git show -s --format="%H %P" c5d8ed4e
+git diff --stat 94a1c7f2 c5d8ed4e
+git diff --stat c5d8ed4e HEAD
+```
+
+第一份差异是上游 3.5.0 到公开 211 的个人改动，第二份是发布后本地分支已提交的变化。整合下一个正式标签时，以 `94a1c7f2` 为共同起点，分别比较个人默认分支最新提交和已核实的上游目标。按功能核对两边都改过的文件，尤其是模型、媒体、迁移、备份、签名和更新器。完成下一次整合后记录新的共同基线。
 
 ## 两套执行环境
 
@@ -72,17 +96,17 @@ wsl.exe --distribution $distro --user $linuxUser --cd $linuxCopy --exec bash too
 
 ## 本地回归的已知边界
 
-`44063132b904d3b1bbe5359619dc96344a2a8701` 的原始同提交测试集合共 1,503 项，九个 Actions 模块为 `oauth ai common mediagen ui search speech workspace app`，额外四个为 `document material3 terminal web`。该基线 Linux 通过 1,501 项，外部 DeepSeek 样本和 PDF 语料各跳过 1 项，Python 59 项全过。Windows 原始 JVM 失败 62 项，Python 1 项失败和 8 项异常。不同版本的数量可能变化，先核对测试标识和业务原因。
+[Release 2 回归及遗留项](release-2.md#发布前回归及遗留项)记录了本次各环境结果。Linux 全量覆盖 Actions 的 `oauth ai common mediagen ui search speech workspace app` 及 `document material3 terminal web`。本次用合成 DeepSeek 导出包和仓库内 PDF 样本补齐外部样本测试。Windows 的 JVM 测试只做定向验证与更新回放。复验时单独记录 Android Lint、Spotless 与 Web 格式检查的失败明细，按文件和规则比较。
 
 - Android DataStore 测试需要真实的 SDK 分支。普通 JVM 的 Android 桩可能给出 SDK 0，令文件替换走旧路径。相关测试使用 Robolectric API 35 与真实 DataStore，保留账号刷新、迁移和并发断言。下载器测试按 URI 分段断言。Python 显式关闭 SQLite 连接，同时保留事务提交或回滚。独占创建、拒绝覆盖及类 Unix 权限位分别检查，Windows 安全性另查 ACL。
 - Windows 的本机 Shell、SFTP 路径、符号链接和 Android 共用存储语义不能用统一跳过来解决。Linux 负责 POSIX 行为与完整回归，文件分享、备份恢复、媒体和安装连续性还需 Android 实测。任何新增失败、跳过或原有偶发异常都要单独排查。
-- 本次测试兼容改动复测后，Windows JVM 通过 1,463、失败 38、跳过 2，Python 通过 59。未变的 38 项包括 workspace 的 28 项和 app 的 10 项。SQLite 文件占用、账号与配置并发、下载器 URI 另有针对性证据。复核失败清单时比较完整的模块、用例和异常类型。不要直接把 38 当作今后的允许失败数。
-- Android 仪器测试另用 `tools/local/instrument.py`。在独立副本先 `build`，再按[设备手册](local-device-qa.md)指定报告并运行 `run`。它只允许专用空白模拟器，避免 `connectedAndroidTest` 自动触及日用手机。此基线的 11 个测试类共 49 项。
+- 旧版 `44063132` 的 1,503 项集合及后续兼容复测中的 Windows 38 项失败（workspace 28 项、app 10 项）仅用于追溯历史差异。复核失败清单时比较完整的模块、用例和异常类型，不设历史允许失败数。
+- Android 仪器测试另用 `tools/local/instrument.py`。在独立副本先 `build`，再按[设备手册](local-device-qa.md)指定报告并运行 `run`。它只允许专用空白模拟器，避免 `connectedAndroidTest` 自动触及日用手机。按本轮源码发现的用例逐项核对执行记录。
 - Release 编译成功仅说明构建及相应检查通过。使用固定签名、两跳安装、原账号登录连续性和线上回读仍需各自的证据。公开版与待发布源码、主候选与高一版后继要分开记录。
 
 ## 交接和恢复
 
-本机交接记录与验收汇总保存在安装根下的 `handover-*/`。查最新 `RESUME.md` 和验收报告，交叉检查实际目录。将本次目标、已完成与未完成项、证据位置、异常、实际版本和下一步写入私有记录。不要把临时草稿、历史任务状态或已过期的授权当成新任务指令。
+本机交接记录与验收汇总保存在安装根下的 `handover-*/`。查最新 `RESUME.md` 和验收报告，交叉检查实际目录。追溯 Release 2 时，按 `c5d8ed4e` 和主包 SHA-256 找到 `公开发布验收报告.md`。较早的草稿验收报告仅记录正式发布前的状态。将本次目标、已完成与未完成项、证据位置、异常、实际版本和下一步写入私有记录。不要把临时草稿、历史任务状态或已过期的授权当成新任务指令。
 
 维护工具更新后，核对本机 `RikkaHub.cmd` 始终指向预期的 `verify.py`。Linux 的 `~/.local/bin/rh` 是指向已验证版本的链接，Windows 工作区的改动不会自动同步。用 `readlink -f ~/.local/bin/rh` 核对，按验收目录的 `helpers.sha256` 检查工具集。新版本另存目录，保留相对路径、LF 行尾及入口执行权限。先检查新入口，再切换属于本项目的链接，随后重跑验证。保留上一版用于回退。
 
