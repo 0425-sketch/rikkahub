@@ -6,31 +6,19 @@
 
 [English](README.md) | [繁體中文](README_ZH_TW.md) | 简体中文
 
-点击链接加入群聊 👉 [【RikkaHub】](https://qm.qq.com/q/I8MSU0FkOu)
-
 </div>
 
 <div align="center">
   <img src="docs/img/poster.png" alt="RikkaHub" width="800" />
 </div>
 
-
 ## 自用版更新
+
+此自用版基于 [RikkaHub 3.5.0](https://github.com/rikkahub/rikkahub/tree/3.5.0)，使用上游 ChatGPT 登录流程。额外保留 [OpenAI Platform 图像生成与编辑](mediagen/README.md)和[提示词增强](docs/prompt-enhancement.md)。
 
 [GitHub Releases](https://github.com/0425-sketch/rikkahub/releases/latest) · [Release 2](docs/release-2.md)
 
 在已安装的自用版中检查更新，或下载固定签名的 ARM64 APK 并选择更新。保留原安装和应用数据。ChatGPT 可能需要重新登录。
-
-## 💖 赞助商
-
-| 赞助商 | 介绍 |
-|:---:|:---|
-| <img src="docs/sponsors/yuncai.png" alt="云彩 AI" width="120" /><br /><b><a href="https://yuncaiapi.com/sign-up?utm_source=rik">云彩 AI☁️</a></b> | 云彩 AI — 让每一次心动，都在云彩相逢<br />站内主打 AI RP（AI 角色扮演），稳定提供 Claude、Gemini，更有自部署 DeepSeek 毫无限制，畅聊无阻！价格实惠，入站即送免费额度 👉 <a href="https://yuncaiapi.com/sign-up?utm_source=rik">点击立即体验</a> |
-| <img src="docs/sponsors/cheapai.png" alt="CheapAI" width="50" /><br /><b><a href="https://cheapai.plus/sign-up?utm_source=rik">CheapAI💸</a></b> | CheapAI — 人如其名，把 API 价格打下来<br />独创动态倍率机制，随号池实时调价，花更少的钱跑更多 Token。预算有限直接冲高折扣的跌破底价；需要高稳也有 Pro / 官 Key 分组可选，支持多种便捷支付 👉 <a href="https://cheapai.plus/sign-up?utm_source=rik">立马省钱</a> |
-| <img src="docs/sponsors/sta1n.png" alt="STA1N API" width="50" /><br /><b><a href="https://sta1n.ai">STA1N API🍪</a></b> | 感谢<a href="https://sta1n.ai">STA1N API</a>对本项目的赞助！主营 RP 的站。 |
-| <img src="docs/sponsors/api-mart.png" alt="APIMart" width="120" /><br /><b><a href="https://go.apimart.ai/gh-rikkahub">APIMart</a></b> | 感谢 APIMart 赞助了本项目！APIMart 是专注 AI 图片/视频生成的低价 API 平台，GPT-Image-2 低至 $0.0085/张，1 美元可出图 115+ 张。Nano Banana 2 低至 $0.012/张，1 美元可出图 80+ 张，出图速度快且长期稳定。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过<a href="https://go.apimart.ai/gh-rikkahub">此注册链接</a>注册即可开用。 |
-| <img src="docs/sponsors/naapi.png" alt="钠API" width="50" /><br /><b><a href="https://naapi.cc/register?aff=rikkahub">钠API</a></b> | 感谢<a href="https://naapi.cc/register?aff=rikkahub">钠API</a>对本项目的赞助！钠API（naapi.cc）是 OpenAI 兼容的 LLM 网关，以优惠价格提供 OpenAI、Anthropic、Google 等 300+ 模型访问。一个 base URL 加一个 key 即可接入；多线路冗余、自动故障切换，长链路 SSE 不中断；按量付费、充值额度 1:1，无订阅、无隐藏加价。 |
-| <img src="docs/sponsors/maru.png" alt="MaruCode" width="50" /><br /><b><a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a></b> | <a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a> 是一家偶尔做做慈善的小破站 API，自营号池，主要提供 Codex、Claude Code、GPT Image 等主流模型，支持 Websocket 协议，明码标价(Codex 0.25x, CC 1.5x)，透明汇率(1:1)，<a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">新用户注册送 2 刀</a>。<a href="https://images-2.muteki.site">生图工作台🖼️</a> |
 
 ## ✨ 功能特色
 
@@ -53,9 +41,6 @@
 
 ## ✨ 开发
 
-> [!IMPORTANT]
-> 本项目不接受 Pull Request（PR）。
-
 本项目使用[Android Studio](https://developer.android.com/studio)开发。
 
 技术栈文档:
@@ -73,23 +58,6 @@
 - [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (Json序列化)
 
 [自用版构建与验证](docs/local-maintenance.md) · [ARM64 APK](docs/personal-release.md)
-
-## 💰 捐赠
-
-* [Ko-fi](https://ko-fi.com/reovodev)
-* [爱发电](https://afdian.com/a/reovo)
-
-## ⭐ Star History
-
-如果喜欢这个项目，请给个Star ⭐
-
-<a href="https://www.star-history.com/?type=date&repos=re-ovo%2Frikkahub">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&theme=dark&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
- </picture>
-</a>
 
 ## 📄 许可证
 

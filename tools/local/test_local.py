@@ -304,6 +304,8 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_rejects_foreign_or_ambiguous_listing(self):
         expected = listing(self.proof, b"test", self.validate(), self.notes)
+        # Release 1 on API 30 parses GitHub's whole-second UTC timestamps (literal Z).
+        self.assertRegex(expected["published_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         validate_listing(expected, expected)
         for bad in [dict(draft=True), dict(prerelease=True), dict(target_commitish="wrong"),
                     dict(assets=expected["assets"]*2), dict(assets=expected["assets"][:1])]:

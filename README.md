@@ -5,8 +5,6 @@
 A native Android LLM chat client that supports switching between different providers for
 conversations 🤖💬
 
-Click to join our Discord server 👉 [【RikkaHub】](https://discord.gg/9weBqxe5c4)
-
 [简体中文](README_ZH_CN.md) | [繁體中文](README_ZH_TW.md) | English
 </div>
 
@@ -16,20 +14,11 @@ Click to join our Discord server 👉 [【RikkaHub】](https://discord.gg/9weBqx
 
 ## Personal updates
 
+This personal fork of [RikkaHub 3.5.0](https://github.com/rikkahub/rikkahub/tree/3.5.0) keeps the upstream ChatGPT sign-in flow and adds [OpenAI Platform image creation and editing](mediagen/README.md) and [prompt enhancement](docs/prompt-enhancement.md).
+
 [GitHub Releases](https://github.com/0425-sketch/rikkahub/releases/latest) · [Release 2](docs/release-2.md)
 
 Install the fixed-signature ARM64 APK over the existing personal installation. Keep the app and its data in place. ChatGPT may ask you to sign in again.
-
-## 💖 Sponsors
-
-| Sponsor | Description |
-|:---:|:---|
-| <img src="docs/sponsors/yuncai.png" alt="云彩 AI" width="120" /><br /><b><a href="https://yuncaiapi.com/sign-up?utm_source=rik">云彩 AI☁️</a></b> | 云彩 AI — 让每一次心动，都在云彩相逢<br />站内主打 AI RP（AI 角色扮演），稳定提供 Claude、Gemini，更有自部署 DeepSeek 毫无限制，畅聊无阻！价格实惠，入站即送免费额度 👉 <a href="https://yuncaiapi.com/sign-up?utm_source=rik">点击立即体验</a> |
-| <img src="docs/sponsors/cheapai.png" alt="CheapAI" width="50" /><br /><b><a href="https://cheapai.plus/sign-up?utm_source=rik">CheapAI💸</a></b> | CheapAI — 人如其名，把 API 价格打下来<br />独创动态倍率机制，随号池实时调价，花更少的钱跑更多 Token。预算有限直接冲高折扣的跌破底价；需要高稳也有 Pro / 官 Key 分组可选，支持多种便捷支付 👉 <a href="https://cheapai.plus/sign-up?utm_source=rik">立马省钱</a> |
-| <img src="docs/sponsors/sta1n.png" alt="STA1N API" width="50" /><br /><b><a href="https://sta1n.ai">STA1N API🍪</a></b> | 感谢<a href="https://sta1n.ai">STA1N API</a>对本项目的赞助！STA1N API 是一家专注于 RP（角色扮演）的 API 提供商。 |
-| <img src="docs/sponsors/api-mart.png" alt="APIMart" width="120" /><br /><b><a href="https://go.apimart.ai/gh-rikkahub">APIMart</a></b> | Thanks to APIMart for sponsoring this project! APIMart is a low-cost API platform for AI image and video generation. GPT-Image-2 starts at $0.0085 per image, or 115+ images per dollar. Nano Banana 2 starts at $0.012 per image, or 80+ images per dollar, with fast generation and long-term stability. One async API covers both image and video: submit a task, get an ID, and fetch results via callback. Batch tens of thousands of images without timeouts, and switch models without changing code. Pay as you go, with no monthly fee — sign up through <a href="https://go.apimart.ai/gh-rikkahub">this registration link</a> to get started. |
-| <img src="docs/sponsors/naapi.png" alt="NaAPI 钠API" width="50" /><br /><b><a href="https://naapi.cc/register?aff=rikkahub">NaAPI 钠API</a></b> | 感谢<a href="https://naapi.cc/register?aff=rikkahub">NaAPI</a>（naapi.cc）对本项目的赞助！NaAPI 是一个兼容 OpenAI 的 LLM 网关，以优惠价格稳定提供 OpenAI、Anthropic、Google 等厂商的 300+ 款模型。只需一个 Base URL 和一个 Key 即可接入；多线路冗余、自动故障切换，长链路 SSE 不中断；严格按量付费，充值 1:1，无需订阅，无隐藏加价。 |
-| <img src="docs/sponsors/maru.png" alt="MaruCode" width="50" /><br /><b><a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a></b> | <a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a> 是一家偶尔做做慈善的小破站 API，自营号池，主要提供 Codex、Claude Code、GPT Image 等主流模型，支持 Websocket 协议，明码标价(Codex 0.25x, CC 1.5x)，透明汇率(1:1)，<a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">新用户注册送 2 刀</a>。<a href="https://images-2.muteki.site">生图工作台🖼️</a> |
 
 ## ✨ Features
 
@@ -52,9 +41,6 @@ Install the fixed-signature ARM64 APK over the existing personal installation. K
 
 ## ✨ Development
 
-> [!IMPORTANT]
-> This project does not accept pull requests (PRs).
-
 This project is developed using [Android Studio](https://developer.android.com/studio).
 
 Technology stack documentation:
@@ -72,23 +58,6 @@ Technology stack documentation:
 - [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (JSON serialization)
 
 [Personal build and verification](docs/local-maintenance.md) · [ARM64 APK](docs/personal-release.md)
-
-## 💰 Donate
-
-* [Ko-fi](https://ko-fi.com/reovodev)
-* [爱发电](https://afdian.com/a/reovo)
-
-## ⭐ Star History
-
-If you like this project, please give it a star ⭐
-
-<a href="https://www.star-history.com/?type=date&repos=re-ovo%2Frikkahub">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&theme=dark&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
- </picture>
-</a>
 
 ## 📄 License
 
