@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import me.rerere.mediagen.model.MediaGenerationInput
 import me.rerere.mediagen.model.MediaGenerationOutput
 import me.rerere.mediagen.model.MediaGenerationRequest
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationManager
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.mediagen.provider.providers.MediaGenerationApiException
@@ -47,6 +48,22 @@ class PlatformImagesTest {
         assertEquals(setOf("model", "prompt"), Json.parseToJsonElement(request.bodyAsString()).jsonObject.keys)
         assertEquals("image/png", task.outputs.single().mimeType)
         assertEquals(model.modelId, task.model)
+    }
+
+    @Test
+    fun platformHeadersRespectTheSelectedProjectAndCannotOverrideCredentials() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val manager = MediaGenerationManager(fakeClient(requests) { jsonResponse(it, payload(PNG)) })
+        val project = MediaGenerationCustomHeader("OpenAI-Project", "test-project")
+        manager.create(setting.copy(customHeaders = listOf(project)), model, prompt).getOrThrow()
+        assertEquals("test-project", requests.single().header("OpenAI-Project"))
+        assertEquals(listOf("Bearer platform-test"), requests.single().headers("Authorization"))
+        val invalid = setting.copy(customHeaders = listOf(MediaGenerationCustomHeader(" aUThorization ", "other")))
+        for (stream in listOf(true, false)) {
+            val request = prompt.copy(platformOptions = PlatformImageOptions(stream = stream))
+            assertTrue(manager.create(invalid, model, request).exceptionOrNull() is IllegalArgumentException)
+        }
+        assertEquals(1, requests.size)
     }
 
     @Test
@@ -230,11 +247,16 @@ class PlatformImagesTest {
             .body(events.toResponseBody("text/event-stream".toMediaType())).build()
         val partial = """data: {"type":"image_generation.partial_image","b64_json":"$TRANSPARENT","partial_image_index":0}""" + "\n\n"
         val complete = """data: {"type":"image_generation.completed","b64_json":"$PNG","output_format":"png"}""" + "\n\n"
-        val manager = MediaGenerationManager(fakeClient { sse(it, partial + complete) })
+        val streaming = setting.copy(customHeaders = listOf(MediaGenerationCustomHeader("OpenAI-Project", "stream")))
+        val manager = MediaGenerationManager(fakeClient {
+            assertEquals("stream", it.header("OpenAI-Project"))
+            assertEquals(listOf("Bearer platform-test"), it.headers("Authorization"))
+            sse(it, partial + complete)
+        })
         val request = prompt.copy(platformOptions = PlatformImageOptions(stream = true, partialImages = 1))
         for (count in listOf(null, 1)) {
             val previews = mutableListOf<MediaGenerationOutput>()
-            val final = manager.create(setting, model, request.copy(count = count)) { previews += it }.getOrThrow()
+            val final = manager.create(streaming, model, request.copy(count = count)) { previews += it }.getOrThrow()
             assertArrayEquals(Base64.decode(TRANSPARENT), previews.single().data)
             assertArrayEquals(Base64.decode(PNG), final.outputs.single().data)
             assertFalse(final.metadata.containsKey("b64_json"))

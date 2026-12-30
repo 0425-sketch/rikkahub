@@ -17,6 +17,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -66,6 +68,23 @@ class PersonalUpdateInstallerTest {
         }
         for (installedCode in listOf(211, 212)) assertThrows(IllegalStateException::class.java) {
             release.checkArchive(archive(211), archive(installedCode))
+        }
+    }
+
+    @Test
+    fun nativeLibrariesMustMatchThePersonalChannel() {
+        fun candidate(vararg abis: String) = tmp.newFile().apply {
+            ZipOutputStream(outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("classes.dex"))
+                for (abi in abis) {
+                    zip.putNextEntry(ZipEntry("lib/$abi/libexample.so"))
+                    zip.write(1)
+                }
+            }
+        }
+        candidate("arm64-v8a").checkPersonalAbi()
+        for (file in listOf(candidate(), candidate("x86_64"), candidate("arm64-v8a", "x86_64"))) {
+            assertThrows(IllegalStateException::class.java) { file.checkPersonalAbi() }
         }
     }
 

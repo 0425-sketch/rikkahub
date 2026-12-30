@@ -52,6 +52,7 @@ class LocalReleaseReplayTest {
         val target = tmp.newFile()
         apk.inputStream().use { release.saveVerifiedBytes(it, target) }
         assertTrue(apk.readBytes().contentEquals(target.readBytes()))
+        target.checkPersonalAbi()
     }
 
     @Test
@@ -78,6 +79,7 @@ class LocalReleaseReplayTest {
         }
         apk.inputStream().use { release.saveVerifiedBytes(it, target) }
         assertTrue(apk.readBytes().contentEquals(target.readBytes()))
+        target.checkPersonalAbi()
     }
 
     @Test

@@ -69,7 +69,7 @@ internal object PersonalReleaseFeed {
         if (metadata.applicationId != APPLICATION_ID || metadata.certificateSha256 != CERTIFICATE_SHA256 ||
             metadata.tag != tagName || metadata.sourceCommit != target || metadata.versionCode <= 0 ||
             personalVersion.matchEntire(metadata.versionName)?.groupValues?.get(1) != version ||
-            "arm64-v8a" !in metadata.architectures || !sha256.matches(metadata.apkSha256)
+            metadata.architectures != listOf("arm64-v8a") || !sha256.matches(metadata.apkSha256)
         ) return null
 
         val apk = asset("rikkahub-${metadata.versionName}-$shortSha-arm64.apk") ?: return null

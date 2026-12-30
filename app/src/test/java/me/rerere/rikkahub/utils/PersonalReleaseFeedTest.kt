@@ -125,6 +125,7 @@ class PersonalReleaseFeedTest {
             "{}", r.proof.replace(".personal\"", ".debug\""), r.proof.replace(signer, digest),
             r.proof.replace(source, "f".repeat(40)), r.proof.replace(r.tag, "another-tag"),
             r.proof.replace("arm64-v8a", "x86_64"), r.proof.replace("3.4.0-personal.1", "3.5.0-personal.1"),
+            r.proof.replace("arm64-v8a", "arm64-v8a\",\"x86_64"),
             r.proof.replace("512", "513"), r.proof.replace(digest, "b".repeat(64)),
         )) assertNull(checkDelivery(r, proof = badProof))
         val apkUrl = "${r.download}/${r.name}"

@@ -14,6 +14,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 internal suspend fun PersonalReleaseUpdate.saveVerifiedBytes(input: InputStream, target: File) {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -42,8 +43,20 @@ private fun File.hasDigest(expected: String): Boolean {
     return digest.digest().toHexString() == expected
 }
 
+internal fun File.checkPersonalAbi() {
+    ZipFile(this).use { zip ->
+        val abis = zip.entries().asSequence()
+            .map { it.name }
+            .filter { it.startsWith("lib/") && it.endsWith(".so") }
+            .map { it.removePrefix("lib/").substringBefore('/') }
+            .toSet()
+        check(abis == setOf("arm64-v8a"))
+    }
+}
+
 @Suppress("DEPRECATION")
 private fun verifyArchive(context: Context, apk: File, release: PersonalReleaseUpdate) {
+    apk.checkPersonalAbi()
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     val archive = checkNotNull(pm.getPackageArchiveInfo(apk.path, flags))
