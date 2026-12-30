@@ -1,93 +1,170 @@
 package me.rerere.rikkahub.data.sync
 
 import android.content.Context
-import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
 import me.rerere.rikkahub.data.datastore.withoutChatGPTCredentials
-import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
+import me.rerere.rikkahub.data.datastore.migration.ENHANCEMENT_DEFAULTS_MIGRATED
+import me.rerere.rikkahub.data.datastore.migration.migrateEnhancementDefaults
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
+data class PreparedBackup(
+    val file: File,
+    val hasSettings: Boolean,
+    val hasDatabase: Boolean,
+    val attachmentCount: Int,
+    val byteCount: Long = file.length(),
+)
+
 /** Shared archive format and restore lifecycle for local, WebDAV and S3 backups. */
-class BackupManager(
+class BackupManager internal constructor(
     private val context: Context,
-    private val database: AppDatabase,
+    private val database: () -> AppDatabase,
     private val settingsStore: SettingsStore,
     private val json: Json,
+    private val createDatabase: (Context, String) -> AppDatabase,
+    private val normalizeDatabase: (Context, File) -> Int,
 ) {
+    constructor(context: Context, database: () -> AppDatabase, settingsStore: SettingsStore, json: Json) : this(
+        context, database, settingsStore, json,
+        { databaseContext, name -> AppDatabaseFactory.create(databaseContext, name) },
+        DatabaseBackup::normalize,
+    )
+
     private val restoreMutex = Mutex()
 
-    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File = withContext(Dispatchers.IO) {
-        val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-        val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
-        val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
+    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File =
+        prepareLocalBackup(includeDatabase, includeFiles).file
+
+    suspend fun prepareLocalBackup(
+        includeDatabase: Boolean = true,
+        includeFiles: Boolean = true,
+        safeMode: Boolean = false,
+        includeSettings: Boolean = true,
+    ): PreparedBackup {
+        // A cancelled dispatch back to the UI must also discard a completed but unclaimed archive.
+        var temporaryArchive: File? = null
         try {
-            val settings = settingsStore.awaitLoaded().withoutChatGPTCredentials()
-            ZipOutputStream(FileOutputStream(archive)).use { zip ->
-                zip.putNextEntry(ZipEntry("settings.json"))
-                val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
-                zip.write(settingsJson.toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-                if (includeDatabase) {
-                    val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
-                    createDatabaseSnapshot(snapshot)
-                    addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+            return withContext(Dispatchers.IO) {
+                val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+                val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
+                temporaryArchive = archive
+                val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
+                val entries = mutableSetOf<String>()
+                try {
+                    ZipOutputStream(FileOutputStream(archive)).use { zip ->
+                        if (includeSettings) {
+                            val (settings, launchCount) = settingsStore.readForBackup()
+                            zip.putNextEntry(ZipEntry("settings.json"))
+                            zip.write(json.encodeSettings(settings, launchCount).toByteArray(Charsets.UTF_8))
+                            zip.closeEntry()
+                            entries.add("settings.json")
+                        }
+                        if (includeDatabase) {
+                            val snapshot = snapshot(staging, safeMode)
+                            addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+                            entries.add(DatabaseBackup.ARCHIVE_DATABASE)
+                        }
+                        if (includeFiles) addAttachments(zip, entries)
+                    }
+                } finally {
+                    staging.deleteRecursively()
                 }
-                if (includeFiles) {
-                    for (folder in ATTACHMENT_FOLDERS) {
-                        val directory = File(context.filesDir, folder)
-                        val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
-                            directory.walkTopDown().asSequence()
-                        } else {
-                            directory.listFiles().orEmpty().asSequence()
-                        }
-                        for (file in files.filter { it.isFile }) {
-                            currentCoroutineContext().ensureActive()
-                            // A media result still being downloaded is incomplete and gets renamed when it finishes.
-                            if (folder == FileFolders.MEDIA_CREATION &&
-                                file.name.endsWith(MediaCreationFiles.PARTIAL_SUFFIX)
-                            ) {
-                                continue
-                            }
-                            val relative = file.relativeTo(directory).invariantSeparatorsPath
-                            PendingRestore.resolveInside(directory, relative)
-                            addFile(zip, file, "$folder/$relative")
-                        }
+                check(entries.isNotEmpty()) { "No selected data found to back up" }
+                ZipFile(archive).use { zip ->
+                    check(zip.size() == entries.size) { "Backup archive has unexpected entries" }
+                    for (name in entries) {
+                        val entry = checkNotNull(zip.getEntry(name)) { "Missing backup entry: $name" }
+                        zip.readVerified(entry)
                     }
                 }
+                PreparedBackup(
+                    file = archive,
+                    hasSettings = "settings.json" in entries,
+                    hasDatabase = DatabaseBackup.ARCHIVE_DATABASE in entries,
+                    attachmentCount = entries.count { '/' in it },
+                )
             }
-            archive
         } catch (e: Throwable) {
-            archive.delete()
+            temporaryArchive?.delete()
             throw e
-        } finally {
-            staging.deleteRecursively()
+        }
+    }
+
+    private suspend fun snapshot(staging: File, safeMode: Boolean): File {
+        val source = context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME)
+        require(source.isFile && source.length() > 0) { "Database is missing or empty" }
+        if (!safeMode) {
+            val destination = File(staging, "room.db")
+            try {
+                val room = database()
+                // Opening Room may initialize an empty schema or invoke its destructive corruption handler.
+                if (!room.isOpen) DatabaseBackup.withValidatedSource(context, source)
+                DatabaseBackup.createSnapshot(room.openHelper.writableDatabase, destination)
+                return destination
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                // Release any partial Room snapshot before allocating space for the read-only retry.
+                check(!destination.exists() || destination.delete()) { "Cannot remove incomplete database snapshot" }
+            }
+        }
+        val destination = File(staging, "readonly.db")
+        DatabaseBackup.createFileSnapshot(context, source, destination)
+        return destination
+    }
+
+    private suspend fun addAttachments(zip: ZipOutputStream, entries: MutableSet<String>) {
+        for (folder in ATTACHMENT_FOLDERS) {
+            val directory = context.filesDir.toPath().resolve(folder)
+            if (Files.notExists(directory, NOFOLLOW_LINKS) || Files.isSymbolicLink(directory)) continue
+            check(Files.isDirectory(directory, NOFOLLOW_LINKS)) { "Cannot read backup folder: $folder" }
+            val depth = if (folder in NESTED_ATTACHMENT_FOLDERS) Int.MAX_VALUE else 1
+            // By default Files.walk never enters a symbolic link, even inside nested skills or galleries.
+            Files.walk(directory, depth).use { paths ->
+                for (path in paths.iterator()) {
+                    currentCoroutineContext().ensureActive()
+                    if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) continue
+                    val name = "$folder/${path.toFile().relativeTo(directory.toFile()).invariantSeparatorsPath}"
+                    if (!isAttachment(name)) continue
+                    val file = PendingRestore.resolveInside(context.filesDir, name)
+                    addFile(zip, file, name)
+                    entries.add(name)
+                }
+            }
         }
     }
 
@@ -113,30 +190,32 @@ class BackupManager(
                                 DatabaseBackup.SHM -> null // Rebuilt by SQLite; never restore shared-memory state.
                                 else -> if (includeFiles && isAttachment(entry.name)) {
                                     PendingRestore.resolveInside(File(payload, "files"), entry.name)
-                                } else {
-                                    null
-                                }
+                                } else null
                             } ?: continue
                             require(seen.add(entry.name)) { "Duplicate backup entry: ${entry.name}" }
                             check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs()) {
                                 "Cannot create backup staging directory"
                             }
-                            zip.getInputStream(entry).use { input ->
-                                FileOutputStream(target).use { output ->
-                                    input.copyTo(output)
-                                    output.fd.sync()
-                                }
+                            FileOutputStream(target).use { output ->
+                                zip.readVerified(entry, output)
+                                output.fd.sync()
                             }
                             restoredEntries++
                         }
                     }
                     require(restoredEntries > 0) { "No selected data found in the backup" }
                     require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
+                    val pathRemapper = BackupPathRemapper(
+                        targetFilesDir = context.filesDir,
+                        targetPackage = context.packageName,
+                        restoredPaths = seen.filterTo(mutableSetOf()) { it.substringBefore('/') in ATTACHMENT_FOLDERS },
+                    )
                     if (stagedDatabase.exists()) {
-                        DatabaseBackup.normalize(context, stagedDatabase)
+                        DatabaseBackup.requireRestorableVersion(normalizeDatabase(context, stagedDatabase))
                         // Reject unsupported schemas before publishing; run supported old migrations on the copy.
-                        val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
+                        val room = createDatabase(context, stagedDatabase.absolutePath)
                         try {
+                            pathRemapper.stagedDatabase(room.openHelper.writableDatabase)
                             DatabaseBackup.checkpoint(room.openHelper.writableDatabase)
                         } finally {
                             room.close()
@@ -146,13 +225,21 @@ class BackupManager(
 
                     val settingsFile = File(staging, "settings.json")
                     if (settingsFile.exists()) {
-                        val migrated = SettingsJsonMigrator.migrate(settingsFile.readText())
-                        val settings = json.decodeFromString<Settings>(migrated)
+                        val raw = settingsFile.readText()
+                        val (settings, launchCount) = try {
+                            val migrated = SettingsJsonMigrator.migrate(raw)
+                            json.decodeBackupSettings(migrated) to json.launchCountOf(migrated)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Decoder errors can echo the archived token values from older backups.
+                            throw IllegalArgumentException("Backup settings could not be decoded")
+                        }
                         require(!settings.init) { "Backup contains uninitialized settings" }
                         // Persist the migrated value once, including generated IDs, for restart/retry consistency.
                         PendingRestore.writeDurably(
                             settingsFile,
-                            json.encodeSettings(settings, json.launchCountOf(migrated))
+                            json.encodeSettings(pathRemapper.settings(settings), launchCount),
                         )
                     }
                     currentCoroutineContext().ensureActive()
@@ -163,58 +250,67 @@ class BackupManager(
             }
         }
 
-    private fun createDatabaseSnapshot(destination: File) {
-        try {
-            DatabaseBackup.createSnapshot(database.openHelper.writableDatabase, destination)
-        } catch (e: Exception) {
-            // 迁移失败、降级安装时 Room 打不开库，应用一碰数据库就崩，只能进安全模式导出。
-            // 迁移在事务里，失败会回滚，盘上还是迁移前的完整数据，直接从文件拍快照
-            Log.w(TAG, "Room snapshot failed, falling back to the database file", e)
-            check(!destination.exists() || destination.delete()) { "Cannot remove partial snapshot" }
-            try {
-                DatabaseBackup.createFileSnapshot(
-                    context,
-                    context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME),
-                    destination
-                )
-            } catch (fallback: Exception) {
-                e.addSuppressed(fallback)
-                throw e
-            }
-        }
-    }
-
     private fun isAttachment(name: String): Boolean {
         val folder = name.substringBefore('/')
         if (folder !in ATTACHMENT_FOLDERS || '/' !in name) return false
         val relative = name.substringAfter('/')
         require(relative.isNotBlank()) { "Invalid backup attachment: $name" }
         require(folder in NESTED_ATTACHMENT_FOLDERS || '/' !in relative) { "Invalid backup attachment: $name" }
-        return true
+        return folder != FileFolders.MEDIA_CREATION || !relative.endsWith(MediaCreationFiles.PARTIAL_SUFFIX)
     }
 
-    private fun addFile(zip: ZipOutputStream, file: File, name: String) {
+    // ZipFile exposes the central directory's CRC but need not check it when reading an entry.
+    private suspend fun ZipFile.readVerified(entry: ZipEntry, output: OutputStream? = null) {
+        val crc = CRC32()
+        val size = getInputStream(entry).use { input ->
+            copyChunks(input) { buffer, count ->
+                crc.update(buffer, 0, count)
+                output?.write(buffer, 0, count)
+            }
+        }
+        check(size == entry.size && crc.value == entry.crc) { "Damaged backup entry: ${entry.name}" }
+    }
+
+    private suspend inline fun copyChunks(input: InputStream, consume: (ByteArray, Int) -> Unit): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count == -1) return total
+            consume(buffer, count)
+            total += count
+        }
+    }
+
+    private suspend fun addFile(zip: ZipOutputStream, file: File, name: String) {
         zip.putNextEntry(ZipEntry(name))
-        file.inputStream().use { it.copyTo(zip) }
+        file.inputStream().use { input ->
+            copyChunks(input) { buffer, count -> zip.write(buffer, 0, count) }
+        }
         zip.closeEntry()
     }
 
     companion object {
-        private const val TAG = "BackupManager"
-
         private val ATTACHMENT_FOLDERS =
-            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION)
+            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION, FileFolders.IMAGES)
 
         /** Backed up with their subdirectories; the other folders only contain top-level files. */
-        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION)
+        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION, FileFolders.IMAGES)
 
         // 启动次数不在 Settings 里，备份文件里仍放在 settings.json 的这个字段，和旧备份保持一致
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
-        private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+        internal fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
+            val fields = encodeToJsonElement(settings.withoutChatGPTCredentials()).jsonObject + mapOf(
+                LAUNCH_COUNT_KEY to JsonPrimitive(launchCount),
+                ENHANCEMENT_DEFAULTS_MIGRATED to JsonPrimitive(true),
+            )
             return encodeToString(JsonObject(fields))
         }
+
+        internal fun Json.decodeBackupSettings(settingsJson: String): Settings =
+            decodeFromJsonElement(parseToJsonElement(settingsJson).jsonObject.migrateEnhancementDefaults())
 
         // 更早的备份没有这个字段，按 0 恢复，和它还在 Settings 里时的默认值一致
         private fun Json.launchCountOf(settingsJson: String): Int =
@@ -231,7 +327,7 @@ class BackupManager(
             pendingRestore(context).apply { settingsJson ->
                 SettingsStore.restoreBeforeInitialization(
                     context = context,
-                    settings = json.decodeFromString<Settings>(settingsJson),
+                    settings = json.decodeBackupSettings(settingsJson).withoutChatGPTCredentials(),
                     launchCount = json.launchCountOf(settingsJson),
                 )
             }

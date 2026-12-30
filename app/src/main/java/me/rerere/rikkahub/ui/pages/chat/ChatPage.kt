@@ -517,7 +517,7 @@ private fun ChatPageContent(
                 },
                 onClickSuggestion = { suggestion ->
                     inputState.exitEditing()
-                    inputState.setMessageText(suggestion)
+                    inputState.replaceDraftText(suggestion)
                 },
                 onTranslate = { message, locale ->
                     vm.translateMessage(message, locale)

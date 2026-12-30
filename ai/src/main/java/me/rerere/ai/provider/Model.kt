@@ -2,6 +2,7 @@ package me.rerere.ai.provider
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import me.rerere.ai.core.ReasoningLevel
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -19,7 +20,16 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
+    // Preserve the individual efforts for the two prompt enhancement controls.
+    val chatGPTCapabilities: ChatGPTModelCapabilities? = null,
 )
+
+@Serializable
+data class ChatGPTModelCapabilities(val reasoningEfforts: List<String> = emptyList())
+
+fun Model.supportedChatGPTReasoningLevels(): List<ReasoningLevel> = ReasoningLevel.entries.filter {
+    it == ReasoningLevel.AUTO || it.effort in chatGPTCapabilities?.reasoningEfforts.orEmpty()
+}
 
 /**
  * 按空格分隔的关键词筛选模型：忽略大小写，每个关键词都要命中模型 ID 或显示名称的一部分，

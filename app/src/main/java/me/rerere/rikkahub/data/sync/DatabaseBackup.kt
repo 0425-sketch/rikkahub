@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+import me.rerere.rikkahub.data.db.APP_DATABASE_VERSION
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import java.io.File
 
@@ -18,42 +19,61 @@ internal object DatabaseBackup {
         database.execSQL("VACUUM main INTO ?", arrayOf(destination.absolutePath))
     }
 
-    /**
-     * 不经过 Room，直接从库文件拍快照：Room 打不开库（迁移失败、装了更旧的版本）时也能导出。
-     * 快照保留盘上原来的 schema 版本，恢复时再走迁移。只读打开，不会改动库文件（日志模式、android_metadata 都不碰）。
-     */
-    fun createFileSnapshot(context: Context, databaseFile: File, destination: File) {
-        check(!destination.exists()) { "Backup snapshot already exists" }
-        require(databaseFile.isFile) { "Database file not found" }
+    /** Reads the on-disk schema (including its user_version) without running Room's open callbacks. */
+    fun withValidatedSource(context: Context, databaseFile: File, read: (SupportSQLiteDatabase) -> Unit = {}) {
+        require(databaseFile.isFile && databaseFile.length() > 0) { "Database is missing or empty" }
         val configuration = SQLiteConfiguration.configure(
             context,
-            SQLiteDatabaseConfiguration(databaseFile.absolutePath, SQLiteDatabase.OPEN_READONLY)
+            SQLiteDatabaseConfiguration(databaseFile.absolutePath, SQLiteDatabase.OPEN_READONLY),
         )
-        SQLiteDatabase.openDatabase(configuration, null) {
-            error("Database is corrupt")
-        }.use { database ->
-            database.execSQL("VACUUM main INTO ?", arrayOf(destination.absolutePath))
+        // The default corruption handler can delete the database. A rescue must leave it in place.
+        SQLiteDatabase.openDatabase(configuration, null) { error("Database is corrupt") }.use { database ->
+            requireInitializedVersion(database.version)
+            checkIntegrity(database)
+            read(database)
         }
     }
 
+    fun createFileSnapshot(context: Context, databaseFile: File, destination: File) {
+        withValidatedSource(context, databaseFile) { createSnapshot(it, destination) }
+    }
+
     /** Only opens the staged copy. The caller must place its matching WAL beside it first. */
-    fun normalize(context: Context, databaseFile: File) {
+    fun normalize(context: Context, databaseFile: File): Int {
         require(databaseFile.isFile && databaseFile.length() > 0) { "Backup database is missing or empty" }
         val configuration = SQLiteConfiguration.configure(
             context,
             SQLiteDatabaseConfiguration(databaseFile.absolutePath, SQLiteDatabase.OPEN_READWRITE)
         )
-        SQLiteDatabase.openDatabase(configuration, null) {
+        val version = SQLiteDatabase.openDatabase(configuration, null) {
             error("Backup database is corrupt")
         }.use { database ->
             checkpoint(database)
-            database.query("PRAGMA integrity_check").use { cursor ->
-                check(cursor.moveToFirst() && cursor.getString(0) == "ok" && !cursor.moveToNext()) {
-                    "Backup database failed its integrity check"
-                }
-            }
+            checkIntegrity(database)
+            database.version
         }
         removeSidecars(databaseFile)
+        return version
+    }
+
+    private fun requireInitializedVersion(version: Int) {
+        require(version > 0) { "Database has no initialized RikkaHub schema (version $version)" }
+    }
+
+    fun requireRestorableVersion(version: Int) {
+        // SQLiteOpenHelper treats zero as a new database and would initialize an empty replacement.
+        requireInitializedVersion(version)
+        require(version <= APP_DATABASE_VERSION) {
+            "Backup database schema $version is newer than this app supports ($APP_DATABASE_VERSION)"
+        }
+    }
+
+    private fun checkIntegrity(database: SupportSQLiteDatabase) {
+        database.query("PRAGMA integrity_check").use { cursor ->
+            check(cursor.moveToFirst() && cursor.getString(0) == "ok" && !cursor.moveToNext()) {
+                "Backup database failed its integrity check"
+            }
+        }
     }
 
     fun checkpoint(database: SupportSQLiteDatabase) {

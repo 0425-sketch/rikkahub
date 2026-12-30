@@ -31,7 +31,7 @@ internal fun Settings.withoutLegacyChatGPTCredentials(): Settings =
  * 去掉 ChatGPT 的登录凭据，用于设置离开本机的场合（备份、同步、推送给 Web 端）：
  * OpenAI 要求 token 只能保存在用户自己的设备上。没有密钥的注册信息保留，恢复后可以直接重新登录。
  */
-internal fun Settings.withoutChatGPTCredentials(): Settings = mapChatGPTProviders { it.copy(credential = null) }
+internal fun Settings.withoutChatGPTCredentials(): Settings = copy(providers = providers.map { it.withoutChatGPTCredentials() })
 
 private fun Settings.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) -> ProviderSetting): Settings =
     copy(providers = providers.map { if (it is ProviderSetting.ChatGPT) transform(it) else it })

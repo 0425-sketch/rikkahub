@@ -37,7 +37,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -116,34 +115,31 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Play 版由商店负责更新，不提供更新提醒
-            if (!BuildConfig.IS_PLAY_STORE) {
-                item {
-                    CardGroup {
-                        item(
-                            onClick = {
-                                selectedUpdatePauseDays = UPDATE_PAUSE_DAY_OPTIONS.first()
-                                showUpdatePauseDialog = true
-                            },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_show_updates_title)) },
-                            supportingContent = {
-                                Text(
-                                    if (updateChecksEnabled) {
-                                        stringResource(R.string.setting_update_reminder_enabled)
-                                    } else {
-                                        stringResource(
-                                            R.string.setting_update_reminder_paused_until,
-                                            Instant.ofEpochMilli(displaySetting.updateCheckDisabledUntilEpochMillis)
-                                                .toLocalDateTime(),
-                                        )
-                                    }
-                                )
-                            },
-                            trailingContent = {
-                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
-                            },
-                        )
-                    }
+            item {
+                CardGroup {
+                    item(
+                        onClick = {
+                            selectedUpdatePauseDays = UPDATE_PAUSE_DAY_OPTIONS.first()
+                            showUpdatePauseDialog = true
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_updates_title)) },
+                        supportingContent = {
+                            Text(
+                                if (updateChecksEnabled) {
+                                    stringResource(R.string.setting_update_reminder_enabled)
+                                } else {
+                                    stringResource(
+                                        R.string.setting_update_reminder_paused_until,
+                                        Instant.ofEpochMilli(displaySetting.updateCheckDisabledUntilEpochMillis)
+                                            .toLocalDateTime(),
+                                    )
+                                }
+                            )
+                        },
+                        trailingContent = {
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        },
+                    )
                 }
             }
             item {
@@ -277,13 +273,13 @@ private fun isIgnoringBatteryOptimizations(context: Context): Boolean =
     context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
 
 /**
- * 还没加入白名单时，github 版直接弹出系统对话框；Play 版没有声明对应权限，打开系统的电池优化列表让用户自己找。
+ * 还没加入白名单时，直接弹出系统对话框。
  * 已经加入时也打开列表，方便用户改回去。个别系统没有这些页面，退回应用详情页。
  */
 @SuppressLint("BatteryLife")
 private fun openBatteryOptimizationSettings(context: Context, ignoring: Boolean) {
     val intents = buildList {
-        if (!ignoring && !BuildConfig.IS_PLAY_STORE) {
+        if (!ignoring) {
             add(
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri())
             )

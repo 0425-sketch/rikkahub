@@ -16,13 +16,15 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,24 +32,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
-import me.rerere.ui.toast.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Download01
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.hooks.useThrottle
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.UpdateDownload
 import me.rerere.rikkahub.utils.UpdateInfo
-import org.koin.compose.koinInject
-import me.rerere.rikkahub.utils.Version
 import me.rerere.rikkahub.utils.onError
 import me.rerere.rikkahub.utils.onSuccess
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.ui.toast.ToastType
+import org.koin.compose.koinInject
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
@@ -80,11 +81,9 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
         }
     }
     state.onSuccess { info ->
-        var showDetail by remember { mutableStateOf(false) }
-        var dismissed by remember { mutableStateOf(false) }
-        val current = remember { Version(BuildConfig.VERSION_NAME) }
-        val latest = remember(info) { Version(info.version) }
-        if (latest > current && !dismissed) {
+        var showDetail by rememberSaveable(info.version) { mutableStateOf(false) }
+        var dismissed by rememberSaveable(info.version) { mutableStateOf(false) }
+        if (!dismissed) {
             Card(
                 onClick = {
                     showDetail = true
@@ -124,10 +123,24 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
             }
         }
         if (showDetail) {
-            val downloadHandler = useThrottle<UpdateDownload>(500) { item ->
-                updateChecker.downloadUpdate(context, item)
-                showDetail = false
-                toaster.show(context.getString(R.string.update_card_downloading), type = ToastType.Info)
+            val scope = rememberCoroutineScope()
+            var preparing by remember { mutableStateOf(false) }
+            val downloadHandler: (UpdateDownload) -> Unit = download@{ item ->
+                if (!showDetail || preparing) return@download
+                preparing = true
+                scope.launch {
+                    try {
+                        val install = updateChecker.personalInstaller(context, item)
+                        context.startActivity(install)
+                        showDetail = false
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        toaster.show(context.getString(R.string.update_card_install_failed), type = ToastType.Error)
+                    } finally {
+                        preparing = false
+                    }
+                }
             }
             ModalBottomSheet(
                 onDismissRequest = { showDetail = false },
@@ -160,6 +173,7 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                     )
                     info.downloads.fastForEach { downloadItem ->
                         OutlinedCard(
+                            enabled = !preparing,
                             onClick = {
                                 downloadHandler(downloadItem)
                             },
@@ -172,7 +186,7 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = downloadItem.size
+                                        text = if (preparing) stringResource(R.string.update_card_verifying) else downloadItem.size
                                     )
                                 },
                                 leadingContent = {

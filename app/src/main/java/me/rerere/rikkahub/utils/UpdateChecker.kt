@@ -1,15 +1,15 @@
 package me.rerere.rikkahub.utils
 
-import android.app.DownloadManager
 import android.content.Context
-import android.os.Environment
-import android.widget.Toast
-import androidx.core.net.toUri
+import android.content.Intent
+import android.os.SystemClock
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -17,36 +17,63 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import me.rerere.common.http.await
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.Settings
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
-private const val API_URL = "https://updates.rikka-ai.com/"
+private val githubHosts = setOf("api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
+internal fun HttpUrl.isGithubUpdateUrl(): Boolean =
+    isHttps && port == 443 && host in githubHosts && username.isEmpty() && password.isEmpty()
 
 class UpdateChecker(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     appScope: AppScope,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val personal = BuildConfig.APPLICATION_ID == PersonalReleaseFeed.APPLICATION_ID
+    private val updateClient = client.newBuilder()
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            if (!request.url.isGithubUpdateUrl()) throw IOException("Unexpected update host")
+            chain.proceed(request)
+        }
+        .build()
+    private val downloadMutex = Mutex()
+    private var nextCheckAt = 0L
 
-    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
+    private val updateState: StateFlow<UiState<UpdateInfo>> = flow {
+        while (personal) {
+            delay(nextCheckAt - SystemClock.elapsedRealtime())
+            val state = try {
+                loadAvailableUpdate()?.let { UiState.Success(it) } ?: UiState.Idle
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                UiState.Error(e)
+            }
+            val interval = if (state is UiState.Error) 15.minutes else 4.hours
+            nextCheckAt = SystemClock.elapsedRealtime() + interval.inWholeMilliseconds
+            emit(state)
+        }
+    }.flowOn(Dispatchers.IO).stateIn(
         scope = appScope,
-        started = SharingStarted.Lazily,
+        started = SharingStarted.WhileSubscribed(),
         initialValue = UiState.Loading,
     )
 
-    /**
-     * 要展示给用户的更新状态：Play 版、设置还没加载完、用户暂时关闭了更新提醒时都不检查，保持 Loading。
-     */
     fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
         .map { settings ->
-            !BuildConfig.IS_PLAY_STORE &&
-                !settings.init &&
+            personal && !settings.init &&
                 settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
         }
         .distinctUntilChanged()
@@ -54,67 +81,50 @@ class UpdateChecker(
             if (enabled) updateState else flowOf(UiState.Loading)
         }
 
-    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
-        emit(UiState.Loading)
-        emit(
-            UiState.Success(
-                data = try {
-                    val response = client.newCall(
-                        Request.Builder()
-                            .url(API_URL)
-                            .get()
-                            .addHeader(
-                                "User-Agent",
-                                "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
-                            )
-                            .build()
-                    ).await()
-                    if (response.isSuccessful) {
-                        json.decodeFromString<UpdateInfo>(response.body.string())
-                    } else {
-                        throw Exception("Failed to fetch update info")
-                    }
-                } catch (e: Exception) {
-                    throw Exception("Failed to fetch update info", e)
-                }
-            )
+    private suspend fun loadAvailableUpdate(): UpdateInfo? {
+        val release = PersonalReleaseFeed.latest(BuildConfig.VERSION_CODE.toInt(), ::readText) ?: return null
+        return UpdateInfo(
+            version = release.versionName,
+            publishedAt = release.publishedAt,
+            changelog = release.changelog,
+            downloads = listOf(UpdateDownload(release.apkName, release.apkUrl, release.apkSize.fileSizeToString(), release)),
         )
-    }.catch {
-        emit(UiState.Error(it))
-    }.flowOn(Dispatchers.IO)
+    }
 
-    fun downloadUpdate(context: Context, download: UpdateDownload) {
-        runCatching {
-            val request = DownloadManager.Request(download.url.toUri()).apply {
-                // 设置下载时通知栏的标题和描述
-                setTitle(download.name)
-                setDescription("正在下载更新包...")
-                // 下载完成后通知栏可见
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                // 设置文件保存路径
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, download.name)
-                // 允许下载的文件类型
-                setMimeType("application/vnd.android.package-archive")
+    private suspend fun readText(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}")
+            .build()
+        return updateClient.newCall(request).await().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.body.string()
+        }
+    }
+
+    internal suspend fun personalInstaller(context: Context, download: UpdateDownload): Intent = withContext(Dispatchers.IO) {
+        check(personal)
+        val release = download.personalRelease
+        downloadMutex.withLock {
+            preparePersonalInstall(context, release) { target ->
+                val request = Request.Builder().url(release.apkUrl).build()
+                updateClient.newCall(request).await().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    release.saveVerifiedBytes(response.body.byteStream(), target)
+                }
             }
-            // 获取系统的DownloadManager
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            // 你可以保存返回的downloadId到本地，以便后续查询下载进度或状态
-        }.onFailure {
-            Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
-            context.openUrl(download.url) // 跳转到下载页面
         }
     }
 }
 
-@Serializable
-data class UpdateDownload(
+@ConsistentCopyVisibility
+data class UpdateDownload internal constructor(
     val name: String,
     val url: String,
-    val size: String
+    val size: String,
+    @Transient private val personalRelease: PersonalReleaseUpdate? = null,
 )
 
-@Serializable
 data class UpdateInfo(
     val version: String,
     val publishedAt: String,

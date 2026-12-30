@@ -3,9 +3,13 @@ package me.rerere.rikkahub.ui.pages.mediacreation
 import android.app.Application
 import android.net.Uri
 import android.util.Log
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,6 +39,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.rikkahub.data.ai.imagehistory.needsImageHistory
+import me.rerere.rikkahub.data.files.PlatformImageFiles
+import me.rerere.rikkahub.data.model.MediaImageVersionId
+import me.rerere.rikkahub.data.model.PlatformImageEditHistory
 import me.rerere.mediagen.model.ImageRole
 import me.rerere.mediagen.model.MediaGenerationModel
 import me.rerere.mediagen.model.MediaKind
@@ -90,6 +99,12 @@ data class MediaCreationSubmitted(
 sealed interface MediaCreationEvent {
     data class Error(val message: String) : MediaCreationEvent
 
+    data class ChooseHistoryBase(
+        val selection: MediaCreationModelSelection,
+        val draft: MediaCreationDraft,
+        val bases: List<MediaCreationAsset>,
+    ) : MediaCreationEvent
+
     /** 当前模型的素材需要公网地址，但还没有配置上传用的 S3。 */
     data object UploadNotConfigured : MediaCreationEvent
 
@@ -107,6 +122,7 @@ class MediaCreationVM(
     private val service: MediaCreationService,
     private val remoteFileStore: RemoteFileStore,
     private val appScope: AppScope,
+    chatProviders: ProviderManager,
 ) : ViewModel() {
     val sessionId: Uuid = Uuid.parse(id)
 
@@ -119,6 +135,15 @@ class MediaCreationVM(
     /** 提示词输入框。草稿里的 prompt 跟随它更新，需要准确值的地方先调用 [syncPrompt]。 */
     val promptState = TextFieldState()
 
+    // 复用同一个输入框显示另一份草稿时，即使两份文字相同，也要丢弃上一份的增强结果。
+    internal var promptDraftEpoch by mutableLongStateOf(0L)
+        private set
+    internal var promptEditRevision by mutableLongStateOf(0L)
+        private set
+    internal val trackPromptEdits = InputTransformation {
+        if (changes.changeCount > 0 && !originalText.contentEquals(asCharSequence())) promptEditRevision++
+    }
+
     val settings = settingsStore.settingsFlow
 
     val draft: StateFlow<MediaCreationDraft> = draftState
@@ -129,6 +154,8 @@ class MediaCreationVM(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val nodes: Flow<PagingData<MediaCreationNode>> = repository.observeNodes(sessionId).cachedIn(viewModelScope)
+
+    fun observeRecord(id: Uuid): Flow<MediaCreationRecord?> = repository.observeRecord(id)
 
     val selection: StateFlow<MediaCreationModelSelection?> =
         combine(settingsStore.settingsFlow, draft) { settings, draft ->
@@ -158,6 +185,13 @@ class MediaCreationVM(
 
     /** 多选时选中的项；null 表示不在多选状态。 */
     val selectedNodes: StateFlow<Set<Uuid>?> = _selectedNodes.asStateFlow()
+
+    val previews = service.previews
+    internal val platformEditor = PlatformImageWorkflow(
+        sessionId, repository, settingsStore, chatProviders, service,
+    ) { record ->
+        _submitted.emit(MediaCreationSubmitted(record.nodeId, repository.getNodePosition(record.nodeId)))
+    }
 
     // 输入区最近一次提交，还没有结果时不接受下一次
     private var generateJob: Job? = null
@@ -210,6 +244,7 @@ class MediaCreationVM(
             }?.id
         val editingNodeId = session.draft.editingNodeId?.takeIf { repository.hasNode(it) }
         savedDraft = session.draft
+        promptDraftEpoch++
         draftState.value = session.draft.copy(modelId = modelId, assets = assets, editingNodeId = editingNodeId)
         promptState.setTextAndPlaceCursorAtEnd(session.draft.prompt)
     }
@@ -229,7 +264,7 @@ class MediaCreationVM(
     /** 清空提示词和素材，模型和参数保留。 */
     fun clearDraft() {
         promptState.clearText()
-        updateDraft { it.copy(prompt = "", assets = emptyList(), editingNodeId = null) }
+        updateDraft(replacePromptDraft = true) { it.copy(prompt = "", assets = emptyList(), editingNodeId = null) }
     }
 
     /** 不再修改原来那一项：输入区的内容保留，生成时另起一项。 */
@@ -254,13 +289,15 @@ class MediaCreationVM(
     /** 把相册里选的文件导入草稿。 */
     fun importAssets(uris: List<Uri>, type: MediaCreationAssetType, role: ImageRole) {
         if (draftState.value == null || uris.isEmpty()) return
+        val platform = currentSelection()?.provider is MediaGenerationProviderSetting.OpenAIPlatform
         viewModelScope.launch {
             val dir = repository.draftDir(sessionId)
             val files = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
                     runCatching {
                         when (type) {
-                            MediaCreationAssetType.IMAGE -> MediaCreationFiles.importImage(context, uri, dir)
+                            MediaCreationAssetType.IMAGE -> if (platform) PlatformImageFiles.importImage(context, uri, dir)
+                                else MediaCreationFiles.importImage(context, uri, dir)
                             MediaCreationAssetType.VIDEO -> MediaCreationFiles.importVideo(context, uri, dir)
                         }
                     }.onFailure {
@@ -323,7 +360,12 @@ class MediaCreationVM(
     fun useImage(output: MediaCreationOutput, role: ImageRole) {
         viewModelScope.launch {
             if (!ensureModel { role in it.imageRoles }) return@launch
-            addCopy(output.path, MediaCreationAssetType.IMAGE, role)
+            val version = if (currentSelection()?.capabilities?.platformImages == true) {
+                repository.getRecordsOfSession(sessionId).firstNotNullOfOrNull { record ->
+                    record.outputs.indexOf(output).takeIf { it >= 0 }?.let { MediaImageVersionId(record.id, it) }
+                }
+            } else null
+            addCopy(output.path, MediaCreationAssetType.IMAGE, role, version)
         }
     }
 
@@ -355,13 +397,16 @@ class MediaCreationVM(
         }
     }
 
-    private suspend fun addCopy(path: String, type: MediaCreationAssetType, role: ImageRole = ImageRole.REFERENCE) {
+    private suspend fun addCopy(
+        path: String, type: MediaCreationAssetType, role: ImageRole = ImageRole.REFERENCE,
+        version: MediaImageVersionId? = null,
+    ) {
         val copy = copyToDraft(path)
         if (copy == null) {
             _events.send(MediaCreationEvent.Error(context.getString(R.string.media_creation_page_asset_add_failed)))
             return
         }
-        addAsset(MediaCreationAsset(copy, type, role))
+        addAsset(MediaCreationAsset(copy, type, role, version))
     }
 
     /**
@@ -387,12 +432,23 @@ class MediaCreationVM(
     private fun MediaCreationDraft.withAssets(assets: List<MediaCreationAsset>): MediaCreationDraft {
         val capabilities = currentSelection(this)?.capabilities
         val supported = if (capabilities != null) assets.distinct().supportedBy(capabilities) else assets.distinct()
+        if (capabilities?.platformImages == true && supported.size > MAX_ASSETS) {
+            _events.trySend(MediaCreationEvent.Error("底图和参考图合计最多 16 张"))
+            return this
+        }
         return copy(assets = supported.takeLast(MAX_ASSETS))
     }
 
-    private fun updateDraft(transform: (MediaCreationDraft) -> MediaCreationDraft) {
+    private fun updateDraft(
+        replacePromptDraft: Boolean = false,
+        transform: (MediaCreationDraft) -> MediaCreationDraft,
+    ) {
         val draft = draftState.value ?: return
-        draftState.value = transform(draft)
+        val next = transform(draft)
+        if (replacePromptDraft || draft.editingNodeId != next.editingNodeId || draft.modelId != next.modelId) {
+            promptDraftEpoch++
+        }
+        draftState.value = next
     }
 
     private fun currentSelection(draft: MediaCreationDraft? = draftState.value): MediaCreationModelSelection? =
@@ -434,6 +490,24 @@ class MediaCreationVM(
             return
         }
         if (!submitted.canSubmit(selection.capabilities)) return
+        promptDraftEpoch++
+        if (submitted.needsPlatformHistory(selection.capabilities)) {
+            generateJob = viewModelScope.launch {
+                try {
+                    val bases = platformEditor.composerBases(submitted)
+                    if (bases.isEmpty()) {
+                        _events.send(MediaCreationEvent.Error("当前会话没有可编辑的历史图片，请先添加底图或手动选择参考图"))
+                    } else if (matchesDraft(submitted)) {
+                        _events.send(MediaCreationEvent.ChooseHistoryBase(selection, submitted, bases))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _events.send(MediaCreationEvent.Error(e.message ?: "读取本地图片历史失败"))
+                }
+            }
+            return
+        }
         generateJob = submit(
             MediaCreationSubmission(
                 sessionId = sessionId,
@@ -441,7 +515,12 @@ class MediaCreationVM(
                 provider = selection.provider,
                 model = selection.model,
                 prompt = submitted.prompt,
-                params = submitted.params,
+                params = if (selection.capabilities.platformImages && submitted.assets.isNotEmpty()) {
+                    submitted.params.copy(imageEdit = PlatformImageEditHistory(
+                        parent = submitted.assets.first().version,
+                        references = submitted.assets.drop(1).mapNotNull { it.version },
+                    ))
+                } else submitted.params,
                 assets = submitted.assets,
             ),
             selection.capabilities,
@@ -457,6 +536,13 @@ class MediaCreationVM(
                 }
             }
         }
+    }
+
+    private fun matchesDraft(source: MediaCreationDraft): Boolean =
+        draftState.value?.copy(prompt = promptState.text.toString()) == source
+
+    internal fun clearSubmittedEditorDraft(source: MediaCreationDraft) {
+        if (matchesDraft(source)) clearDraft()
     }
 
     /** 用同样的输入和参数再生成一次，作为同一项的新版本。 */
@@ -515,7 +601,7 @@ class MediaCreationVM(
 
     /** 把一条记录的提示词、素材和参数填回输入区，之后生成的结果成为它所在那一项的新版本。 */
     fun editFrom(record: MediaCreationRecord) {
-        updateDraft { draft ->
+        updateDraft(replacePromptDraft = true) { draft ->
             val providers = settingsStore.settingsFlow.value.mediaGenerationProviders
             val model = providers.find { it.id == record.providerId }
                 ?.models?.find { it.modelId == record.modelId && it.kind == record.kind }
@@ -523,7 +609,7 @@ class MediaCreationVM(
             draft.copy(
                 modelId = model?.id ?: draft.modelId,
                 prompt = record.prompt,
-                params = if (model != null) record.params else draft.params,
+                params = if (model != null) record.params.copy(imageEdit = null, imageResult = null) else draft.params,
                 editingNodeId = record.nodeId,
             ).withAssets(record.inputs)
         }
@@ -630,3 +716,8 @@ private fun List<MediaGenerationProviderSetting>.findSelection(modelId: Uuid?): 
     }
     return null
 }
+
+
+// An explicit base plus one or more user-picked references completely specifies a direct Platform edit.
+internal fun MediaCreationDraft.needsPlatformHistory(capabilities: MediaGenerationCapabilities): Boolean =
+    capabilities.platformImages && editingNodeId == null && assets.size <= 1 && needsImageHistory(prompt)

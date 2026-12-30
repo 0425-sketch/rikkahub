@@ -73,7 +73,6 @@ import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.TransactionHistory
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
@@ -194,7 +193,7 @@ fun ChatDrawerContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (updateChecksEnabled && !BuildConfig.IS_PLAY_STORE) {
+            if (updateChecksEnabled) {
                 val updateState by vm.updateState.collectAsStateWithLifecycle()
                 UpdateCard(updateState)
             }
@@ -762,6 +761,11 @@ private fun DrawerActions(navController: Navigator) {
             icon = HugeIcons.LanguageCircle,
             text = stringResource(R.string.chat_page_menu_ai_translator),
             onClick = { navController.navigate(Screen.Translator) },
+        )
+        DrawerEntry(
+            icon = HugeIcons.Sparkles,
+            text = stringResource(R.string.prompt_enhancement_page_title),
+            onClick = { navController.navigate(Screen.PromptEnhancement) },
         )
     }
 }

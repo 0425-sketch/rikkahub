@@ -52,7 +52,6 @@ import me.rerere.hugeicons.stroke.LanguageCircle
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.TransactionHistory
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -110,9 +109,7 @@ fun ProfilePage(vm: ProfileVM = koinViewModel()) {
         // 提醒卡片大多数时候什么都不显示，和磁贴放在同一项里，空着时不会多出一段列表间距
         item(key = "tiles") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!BuildConfig.IS_PLAY_STORE) {
-                    UpdateCard(updateState)
-                }
+                UpdateCard(updateState)
                 BackupReminderCard(
                     settings = settings,
                     onClick = { navController.navigate(Screen.Backup) },

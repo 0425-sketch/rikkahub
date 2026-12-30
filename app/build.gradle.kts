@@ -1,17 +1,42 @@
-import com.android.build.api.dsl.Packaging
+import com.android.build.api.variant.BuildConfigField
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import java.io.FileInputStream
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
-    alias(libs.plugins.firebase.crashlytics)
     alias(libs.plugins.baselineprofile)
+}
+
+// An unsigned APK is useful for local compilation checks, but cannot replace an installed app.
+// Personal builds must never silently fall back to a newly generated Android Debug key.
+val personalUnsigned = providers.gradleProperty("personalUnsigned")
+    .map(String::toBooleanStrict).getOrElse(false)
+val personalSigningAvailable = providers.environmentVariable("CHATGPT_TEST_KEYSTORE")
+    .orNull?.isNotBlank() == true
+val verifyPersonalSigning = tasks.register("verifyPersonalSigning") {
+    // Capture values inside task configuration; do not retain the Kotlin build-script object.
+    val unsignedAllowed = personalUnsigned
+    val signerAvailable = personalSigningAvailable
+    doLast {
+        check(unsignedAllowed || signerAvailable) {
+            "Personal APK signing material is unavailable. Restore the existing fixed signer, " +
+                "or use -PpersonalUnsigned=true to build an unsigned verification APK that cannot be installed. " +
+                "No replacement signing key will be generated."
+        }
+        if (unsignedAllowed) {
+            logger.lifecycle("Personal APK is explicitly UNSIGNED; it cannot be installed or used for an in-place update.")
+        }
+    }
+}
+
+// Keep normal JVM compilation/tests available without a signer.
+tasks.configureEach {
+    if (name in setOf("packageGithubRelease", "assembleGithubRelease")) {
+        dependsOn(verifyPersonalSigning)
+    }
 }
 
 android {
@@ -38,10 +63,7 @@ android {
 
     splits {
         abi {
-            // AppBundle tasks usually contain "bundle" in their name
-            //noinspection WrongGradleMethod
-            val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
-            isEnable = !isBuildingBundle
+            isEnable = true
             reset()
             include("arm64-v8a", "x86_64")
             isUniversalApk = true
@@ -49,33 +71,21 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            val localProperties = Properties()
-            val localPropertiesFile = rootProject.file("local.properties")
-
-            if (localPropertiesFile.exists()) {
-                localProperties.load(FileInputStream(localPropertiesFile))
-
-                val storeFilePath = localProperties.getProperty("storeFile")
-                val storePasswordValue = localProperties.getProperty("storePassword")
-                val keyAliasValue = localProperties.getProperty("keyAlias")
-                val keyPasswordValue = localProperties.getProperty("keyPassword")
-
-                if (storeFilePath != null && storePasswordValue != null &&
-                    keyAliasValue != null && keyPasswordValue != null
-                ) {
-                    storeFile = file(storeFilePath)
-                    storePassword = storePasswordValue
-                    keyAlias = keyAliasValue
-                    keyPassword = keyPasswordValue
-                }
+        // Fixed personal signing is restored from durable Actions secrets before release builds.
+        // Local compile/test tasks do not need a signer; personal APK creation is guarded above.
+        providers.environmentVariable("CHATGPT_TEST_KEYSTORE").orNull?.takeIf(String::isNotBlank)?.let { keystorePath ->
+            create("personal") {
+                storeFile = file(keystorePath)
+                storePassword = providers.environmentVariable("CHATGPT_TEST_STORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("CHATGPT_TEST_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("CHATGPT_TEST_KEY_PASSWORD").get()
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
             optimization {
                 enable = true
             }
@@ -88,18 +98,14 @@ android {
             buildConfigField("String", "VERSION_CODE", "\"${android.defaultConfig.versionCode}\"")
         }
     }
-    // 按分发渠道区分：github 是 GitHub Release / 每日构建的 APK，play 是上架 Google Play 的 AAB
-    // 两个渠道共用同一个 applicationId，Play 版不能自更新，相关入口通过 BuildConfig.IS_PLAY_STORE 关闭
+    // The Release signer comes from the distribution flavor. Development builds use the
+    // debug build type's own signer and application ID suffix.
     flavorDimensions += "distribution"
     productFlavors {
         create("github") {
             dimension = "distribution"
             isDefault = true
-            buildConfigField("boolean", "IS_PLAY_STORE", "false")
-        }
-        create("play") {
-            dimension = "distribution"
-            buildConfigField("boolean", "IS_PLAY_STORE", "true")
+            if (!personalUnsigned) signingConfig = signingConfigs.findByName("personal")
         }
     }
     compileOptions {
@@ -111,7 +117,26 @@ android {
         buildConfig = true
     }
     sourceSets {
-        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
+        getByName("androidTest").assets.directories.add("$projectDir/schemas")
+        getByName("test").resources.directories.addAll(
+            listOf("$projectDir/schemas", "$projectDir/src/androidTest/assets")
+        )
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.jvmArgs(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.security=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED",
+                "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+                "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
+                "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+            )
+        }
     }
     androidResources {
         generateLocaleConfig = true
@@ -143,7 +168,6 @@ android {
     }
 }
 
-// 两个渠道的启动路径一样，profile 合并到 src/main 共用，不按变体各存一份
 baselineProfile {
     mergeIntoMain = true
 }
@@ -151,6 +175,24 @@ baselineProfile {
 // baselineprofile 插件按 release 复制出 nonMinifiedRelease 时只关掉 isMinifyEnabled，关不掉 optimization，
 // 不手动关的话生成用的包会被 R8 内联、合并类，profile 里记下的是优化后的类和方法
 androidComponents {
+    onVariants(selector().withBuildType("release").withFlavor("distribution" to "github")) { variant ->
+        // Continue the installed personal Debug 209 identity on the optimized Release.
+        variant.applicationId.set("me.rerere.rikkahub.personal")
+        val baseCode = providers.gradleProperty("personalVersionCode").get().toInt()
+        val baseName = providers.gradleProperty("personalVersionName").get()
+        val nextCandidate = providers.gradleProperty("personalNextCandidate").map(String::toBooleanStrict).getOrElse(false)
+        val personalVersionCode = if (nextCandidate) baseCode + 1 else baseCode
+        val personalVersionName = if (nextCandidate) {
+            baseName.substringBeforeLast('.') + "." + (baseName.substringAfterLast('.').toInt() + 1)
+        } else baseName
+        variant.outputs.forEach { output ->
+            output.enabled.set(output.filters.any { it.identifier == "arm64-v8a" })
+            output.versionCode.set(personalVersionCode)
+            output.versionName.set(personalVersionName)
+        }
+        variant.buildConfigFields?.put("VERSION_NAME", BuildConfigField("String", "\"$personalVersionName\"", null))
+        variant.buildConfigFields?.put("VERSION_CODE", BuildConfigField("String", "\"$personalVersionCode\"", null))
+    }
     finalizeDsl { extension ->
         extension.buildTypes.findByName("nonMinifiedRelease")?.optimization?.enable = false
     }
@@ -160,11 +202,6 @@ composeCompiler {
     stabilityConfigurationFiles.add(
         project.layout.projectDirectory.file("compose_compiler_config.conf")
     )
-}
-
-tasks.register("buildAll") {
-    dependsOn("assembleGithubRelease", "bundlePlayRelease")
-    description = "Build GitHub APK and Play AAB"
 }
 
 ksp {
@@ -220,11 +257,6 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.material3.adaptive.navigation3)
-
-    // Firebase
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.analytics)
-    implementation(libs.firebase.crashlytics)
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)
@@ -354,7 +386,11 @@ dependencies {
 
     // tests
     testImplementation(libs.junit)
+    testImplementation(libs.androidx.ui.test.junit4)
+    testImplementation(libs.androidx.junit)
+    testImplementation(libs.androidx.espresso.core)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation("org.robolectric:robolectric:4.18")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

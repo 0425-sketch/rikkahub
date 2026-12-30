@@ -9,6 +9,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.AccountCredentialProvider
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.ChatGPTModelCapabilities
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Provider
@@ -149,6 +150,12 @@ internal fun parseChatGPTModels(body: String): List<Model> {
         val reasoning = model["supported_reasoning_levels"]?.jsonArray?.isNotEmpty() == true
         Model(
             modelId = slug,
+            chatGPTCapabilities = model["supported_reasoning_levels"]?.jsonArray?.let { levels ->
+                ChatGPTModelCapabilities(levels.mapNotNull { level ->
+                    (level as? kotlinx.serialization.json.JsonObject)?.stringOrNull("effort")
+                        ?: level.jsonPrimitiveOrNull?.contentOrNull
+                })
+            },
             displayName = model.stringOrNull("display_name") ?: slug,
             inputModalities = inputModalities,
             abilities = if (reasoning) listOf(ModelAbility.TOOL, ModelAbility.REASONING) else listOf(ModelAbility.TOOL),

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.datastore
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.IOException
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -10,15 +11,16 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +41,10 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
+import me.rerere.rikkahub.data.datastore.migration.PromptEnhancementDefaultsMigration
+import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.utils.CrashHandler
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
@@ -47,6 +52,18 @@ import kotlin.uuid.Uuid
 private const val TAG = "PreferencesStore"
 
 private const val SETTINGS_STORE_NAME = "settings"
+
+// DataStore supplies defaults for a missing, zero-byte or corrupt file. Keep their origin across restarts.
+internal val SETTINGS_UNAVAILABLE = booleanPreferencesKey("settings_unavailable_for_backup")
+
+private object MarkMissingSettings : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData.asMap().isEmpty()
+    override suspend fun migrate(currentData: Preferences) = preferencesOf(SETTINGS_UNAVAILABLE to true)
+    override suspend fun cleanUp() = Unit
+}
+
+internal class SettingsUnavailableForBackupException :
+    java.io.IOException("Saved settings could not be read for backup.")
 
 // 读取失败时的最大重试次数
 private const val READ_MAX_RETRIES = 3
@@ -60,25 +77,34 @@ private val Context.settingsStore: DataStore<Preferences>
         settingsDataStore ?: createSettingsDataStore(applicationContext).also { settingsDataStore = it }
     }
 
-private fun createSettingsDataStore(context: Context): DataStore<Preferences> {
+internal fun createSettingsDataStore(
+    context: Context,
+    scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+): DataStore<Preferences> {
     val file = context.preferencesDataStoreFile(SETTINGS_STORE_NAME)
+    // Capture before normal first-run migrations populate the file. Fresh installs still use defaults.
+    val missingFromExistingInstall = file.length() == 0L &&
+        (context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME).isFile || CrashHandler.hasCrashed(context))
     return PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { exception ->
             // 文件已损坏无法解析, 先留一份原文件用于排查/抢救, 再重建为空
-            Log.e(TAG, "Settings datastore corrupted, resetting", exception)
+            Log.e(TAG, "Settings datastore corrupted, resetting (${exception.javaClass.simpleName})")
             runCatching {
                 file.copyTo(File(file.parentFile, "${file.name}.corrupt-${System.currentTimeMillis()}"))
             }.onFailure {
                 Log.e(TAG, "Failed to backup corrupted settings file", it)
             }
-            emptyPreferences()
+            preferencesOf(SETTINGS_UNAVAILABLE to true)
         },
-        migrations = listOf(
+        scope = scope,
+        migrations = listOfNotNull(
+            MarkMissingSettings.takeIf { missingFromExistingInstall },
             PreferenceStoreV1Migration(),
             PreferenceStoreV2Migration(),
             PreferenceStoreV3Migration(),
             PreferenceStoreV4Migration(),
             PreferenceStoreV5Migration(),
+            PromptEnhancementDefaultsMigration,
         ),
         produceFile = { file },
     )
@@ -127,6 +153,11 @@ class SettingsStore internal constructor(
         val SUGGESTION_PROMPT = stringPreferencesKey("suggestion_prompt")
         val OCR_MODEL = stringPreferencesKey("ocr_model")
         val OCR_PROMPT = stringPreferencesKey("ocr_prompt")
+        val PROMPT_ENHANCEMENT_MODEL = stringPreferencesKey("prompt_enhancement_model")
+        val CHAT_ENHANCEMENT_PROMPT = stringPreferencesKey("chat_enhancement_prompt")
+        val IMAGE_ENHANCEMENT_PROMPT = stringPreferencesKey("image_enhancement_prompt")
+        val CHAT_ENHANCEMENT_THINKING_BUDGET = intPreferencesKey("chat_enhancement_thinking_budget")
+        val IMAGE_ENHANCEMENT_THINKING_BUDGET = intPreferencesKey("image_enhancement_thinking_budget")
 
         // 自动压缩
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
@@ -196,6 +227,7 @@ class SettingsStore internal constructor(
             context.settingsStore.edit { preferences ->
                 preferences[LAUNCH_COUNT] = launchCount
                 preferences.putSettings(settings.normalized())
+                preferences.remove(SETTINGS_UNAVAILABLE)
             }
         }
     }
@@ -206,7 +238,7 @@ class SettingsStore internal constructor(
         .retryWhen { cause, attempt ->
             val shouldRetry = cause is IOException && cause !is CorruptionException && attempt < READ_MAX_RETRIES
             if (shouldRetry) {
-                Log.w(TAG, "Failed to read settings, retrying (${attempt + 1}/$READ_MAX_RETRIES)", cause)
+                Log.w(TAG, "Failed to read settings, retrying (${attempt + 1}/$READ_MAX_RETRIES): ${cause.javaClass.simpleName}")
                 delay((100L shl attempt.toInt()).milliseconds)
             }
             shouldRetry
@@ -220,6 +252,20 @@ class SettingsStore internal constructor(
     /** 等启动时的读盘完成后返回当前设置，不会返回 [Settings.dummy]。已经加载完时直接返回。 */
     suspend fun awaitLoaded(): Settings = state.first { !it.init }
 
+    /** Decode settings and launch count from the same committed DataStore snapshot. */
+    internal suspend fun readForBackup(): Pair<Settings, Int> {
+        val preferences = preferencesFlow.first()
+        if (preferences[SETTINGS_UNAVAILABLE] == true) throw SettingsUnavailableForBackupException()
+        return try {
+            preferences.toSettings().normalized() to (preferences[LAUNCH_COUNT] ?: 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // JSON decoder errors can expose fragments of credentials in a backup error dialog.
+            throw SettingsUnavailableForBackupException()
+        }
+    }
+
     private val stateLock = Any()
 
     // 已经落盘的那一份，只在持有 persistMutex 时读写。
@@ -227,16 +273,22 @@ class SettingsStore internal constructor(
     private var persisted: Settings? = null
     private val persistMutex = Mutex()
 
+    // Held only after replacement with defaults; a launch counter or no-op write is not a new configuration.
+    private var replacementDefaults: Settings? = null
+
     init {
         // 整份设置的 JSON 解码很重，不能放在主线程
         scope.launch(Dispatchers.Default) {
             state.value = try {
-                preferencesFlow.first().toSettings().normalized()
+                val preferences = preferencesFlow.first()
+                preferences.toSettings().normalized().also { loaded ->
+                    if (preferences[SETTINGS_UNAVAILABLE] == true) replacementDefaults = loaded
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 // 读不出设置就不能带着占位值继续运行：界面上是一份默认设置，而任何修改都落不了盘
-                Log.e(TAG, "Failed to load settings", e)
+                Log.e(TAG, "Failed to load settings (${e.javaClass.simpleName})")
                 Runtime.getRuntime().halt(1)
                 throw e
             }
@@ -267,7 +319,8 @@ class SettingsStore internal constructor(
             }
             // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
             val normalized = updated.normalized()
-            state.value = if (normalized == updated) updated else normalized
+            val latest = if (normalized == updated) updated else normalized
+            state.value = latest
         }
         persist()
     }
@@ -281,7 +334,12 @@ class SettingsStore internal constructor(
                 val latest = state.value
                 val base = persisted
                 if (latest !== base) {
-                    dataStore.edit { preferences -> preferences.putSettings(latest, base) }
+                    dataStore.edit { preferences ->
+                        preferences.putSettings(latest, base)
+                        if (preferences[SETTINGS_UNAVAILABLE] == true && latest != replacementDefaults) {
+                            preferences.remove(SETTINGS_UNAVAILABLE)
+                        }
+                    }
                     persisted = latest
                 }
             }

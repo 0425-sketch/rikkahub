@@ -41,7 +41,6 @@ val viewModelModule = module {
             settingsStore = get(),
             chatService = get(),
             updateChecker = get(),
-            analytics = get(),
             filesManager = get(),
             favoriteRepository = get(),
             backgroundShellManager = get(),
@@ -94,6 +93,7 @@ val viewModelModule = module {
             service = get(),
             remoteFileStore = get(),
             appScope = get(),
+            chatProviders = get(),
         )
     }
     viewModelOf(::PromptVM)
