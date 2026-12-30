@@ -20,13 +20,8 @@ class SettingsCredentialPrivacyTest {
             credential = OAuthCredential(
                 accessToken = "synthetic-access-secret",
                 refreshToken = "synthetic-refresh-secret",
-                idToken = "synthetic-id-secret",
-                clientId = registration.clientId,
-                issuer = registration.issuer,
-                subject = registration.subject,
-                protocolVersion = 1,
             ),
-            chatGPTRegistration = registration,
+            registration = registration,
         )
         val legacy = ProviderSetting.ChatGPT(credential = OAuthCredential(accessToken = "synthetic-legacy-secret"))
         val apiKey = ProviderSetting.OpenAI(name = "Existing API provider", apiKey = "existing-api-key")
@@ -34,12 +29,12 @@ class SettingsCredentialPrivacyTest {
         val source = Settings(providers = listOf(current, legacy, apiKey, grok), titlePrompt = "Keep my setting")
         val portable = source.withoutChatGPTCredentials()
         val serialized = JsonInstant.encodeToString(portable)
-        listOf("synthetic-access-secret", "synthetic-refresh-secret", "synthetic-id-secret", "synthetic-legacy-secret")
+        listOf("synthetic-access-secret", "synthetic-refresh-secret", "synthetic-legacy-secret")
             .forEach { assertFalse("ChatGPT credentials reached a portable snapshot", serialized.contains(it)) }
         val restored = JsonInstant.decodeFromString<Settings>(serialized)
         assertNull((restored.providers[0] as ProviderSetting.ChatGPT).credential)
         assertNull((restored.providers[1] as ProviderSetting.ChatGPT).credential)
-        assertEquals(registration, (restored.providers[0] as ProviderSetting.ChatGPT).chatGPTRegistration)
+        assertEquals(registration, (restored.providers[0] as ProviderSetting.ChatGPT).registration)
         assertEquals(current.models, restored.providers[0].models)
         assertEquals(source.assistants, restored.assistants)
         assertEquals(source.titlePrompt, restored.titlePrompt)

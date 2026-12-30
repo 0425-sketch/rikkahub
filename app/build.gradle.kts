@@ -1,9 +1,6 @@
-import com.android.build.api.dsl.Packaging
 import com.android.build.api.variant.BuildConfigField
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import java.io.FileInputStream
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -35,9 +32,9 @@ val verifyPersonalSigning = tasks.register("verifyPersonalSigning") {
     }
 }
 
-// Keep normal JVM compilation/tests available without a signer; guard only APK/AAB production.
+// Keep normal JVM compilation/tests available without a signer.
 tasks.configureEach {
-    if (name in setOf("packageGithubRelease", "packageGithubReleaseBundle", "signGithubReleaseBundle", "assembleGithubRelease", "bundleGithubRelease")) {
+    if (name in setOf("packageGithubRelease", "assembleGithubRelease")) {
         dependsOn(verifyPersonalSigning)
     }
 }
@@ -54,8 +51,8 @@ android {
         applicationId = "me.rerere.rikkahub"
         minSdk = 26
         targetSdk = 37
-        versionCode = 197
-        versionName = "3.3.0"
+        versionCode = 204
+        versionName = "3.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,10 +63,7 @@ android {
 
     splits {
         abi {
-            // AppBundle tasks usually contain "bundle" in their name
-            //noinspection WrongGradleMethod
-            val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
-            isEnable = !isBuildingBundle
+            isEnable = true
             reset()
             include("arm64-v8a", "x86_64")
             isUniversalApk = true
@@ -85,28 +79,6 @@ android {
                 storePassword = providers.environmentVariable("CHATGPT_TEST_STORE_PASSWORD").get()
                 keyAlias = providers.environmentVariable("CHATGPT_TEST_KEY_ALIAS").get()
                 keyPassword = providers.environmentVariable("CHATGPT_TEST_KEY_PASSWORD").get()
-            }
-        }
-        create("release") {
-            val localProperties = Properties()
-            val localPropertiesFile = rootProject.file("local.properties")
-
-            if (localPropertiesFile.exists()) {
-                localProperties.load(FileInputStream(localPropertiesFile))
-
-                val storeFilePath = localProperties.getProperty("storeFile")
-                val storePasswordValue = localProperties.getProperty("storePassword")
-                val keyAliasValue = localProperties.getProperty("keyAlias")
-                val keyPasswordValue = localProperties.getProperty("keyPassword")
-
-                if (storeFilePath != null && storePasswordValue != null &&
-                    keyAliasValue != null && keyPasswordValue != null
-                ) {
-                    storeFile = file(storeFilePath)
-                    storePassword = storePasswordValue
-                    keyAlias = keyAliasValue
-                    keyPassword = keyPasswordValue
-                }
             }
         }
     }
@@ -134,12 +106,6 @@ android {
             dimension = "distribution"
             isDefault = true
             if (!personalUnsigned) signingConfig = signingConfigs.findByName("personal")
-            buildConfigField("boolean", "IS_PLAY_STORE", "false")
-        }
-        create("play") {
-            dimension = "distribution"
-            signingConfig = signingConfigs.getByName("release")
-            buildConfigField("boolean", "IS_PLAY_STORE", "true")
         }
     }
     compileOptions {
@@ -175,7 +141,8 @@ android {
     androidResources {
         generateLocaleConfig = true
         // 只保留 app 自己翻译过的语言，依赖库（AndroidX、GMS 等）带的其他语言资源不打包
-        localeFilters += listOf("en", "ar", "de", "ja", "ko", "ko-rKR", "ru", "zh", "zh-rTW")
+        // 库的简体中文放在 values-zh-rCN，只写 zh 会被滤掉，TalkBack 就会读出英文的 Close sheet、Not selected 等
+        localeFilters += listOf("en", "ar", "de", "ja", "ko", "ko-rKR", "ru", "th", "zh", "zh-rCN", "zh-rTW")
     }
     packaging {
         jniLibs {
@@ -201,7 +168,6 @@ android {
     }
 }
 
-// 两个渠道的启动路径一样，profile 合并到 src/main 共用，不按变体各存一份
 baselineProfile {
     mergeIntoMain = true
 }
@@ -220,6 +186,7 @@ androidComponents {
             baseName.substringBeforeLast('.') + "." + (baseName.substringAfterLast('.').toInt() + 1)
         } else baseName
         variant.outputs.forEach { output ->
+            output.enabled.set(output.filters.any { it.identifier == "arm64-v8a" })
             output.versionCode.set(personalVersionCode)
             output.versionName.set(personalVersionName)
         }
@@ -235,11 +202,6 @@ composeCompiler {
     stabilityConfigurationFiles.add(
         project.layout.projectDirectory.file("compose_compiler_config.conf")
     )
-}
-
-tasks.register("buildAll") {
-    dependsOn("assembleGithubRelease", "bundlePlayRelease")
-    description = "Build GitHub APK and Play AAB"
 }
 
 ksp {
@@ -267,7 +229,6 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 
 dependencies {
-    implementation("com.nimbusds:nimbus-jose-jwt:10.5")
     implementation(libs.quickjs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -393,7 +354,7 @@ dependencies {
     implementation(libs.bettertext.highlight)
 
     // mcp
-    implementation(libs.modelcontextprotocol.kotlin.sdk)
+    implementation(libs.mcp4k)
 
     // jmDNS (mDNS/Bonjour for .local hostname)
     implementation(libs.jmdns)

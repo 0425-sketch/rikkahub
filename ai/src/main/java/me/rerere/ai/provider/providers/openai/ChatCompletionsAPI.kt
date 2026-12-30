@@ -1,6 +1,6 @@
 package me.rerere.ai.provider.providers.openai
 
-import me.rerere.common.android.Logging
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
@@ -54,20 +53,20 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -94,7 +93,7 @@ class ChatCompletionsAPI(
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
@@ -103,12 +102,12 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+            val body = response.body.string()
+            throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -150,7 +149,7 @@ class ChatCompletionsAPI(
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
@@ -160,17 +159,17 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // just for debugging response body
+        // println(client.newCall(request).await().body?.string())
 
         val decoder = ChatCompletionsStreamDecoder()
 
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    diagnostic.diagnostic(TAG) { "onEvent: chunk dropped (${e?.message})" }
+                    Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
@@ -182,7 +181,7 @@ class ChatCompletionsAPI(
                 type: String?,
                 data: String
             ) {
-                diagnostic.diagnostic(TAG) { "onEvent: $data" }
+                logResponseContent(TAG) { "onEvent: $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -193,26 +192,12 @@ class ChatCompletionsAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                var exception = t
+                t?.printStackTrace()
+                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
-                diagnostic.diagnostic(TAG, t) { "Provider operation failed" }
-                diagnostic.diagnostic(TAG) { ("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response").toString() }
-
-                val bodyRaw = response?.body?.stringSafe()
-                try {
-                    if (!bodyRaw.isNullOrBlank()) {
-                        val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        diagnostic.diagnostic(TAG) { (bodyElement).toString() }
-                        exception = bodyElement.parseErrorDetail()
-                        diagnostic.diagnostic(TAG) { "onFailure: $exception" }
-                    }
-                } catch (e: Throwable) {
-                    diagnostic.diagnostic(TAG) { "onFailure: failed to parse from $bodyRaw" }
-                    diagnostic.diagnostic(TAG, e) { "Provider operation failed" }
-                    exception = e
-                } finally {
-                    close(exception)
-                }
+                val exception = sseFailure(t, response)
+                logResponseContent(TAG) { "onFailure: $exception" }
+                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {
@@ -224,7 +209,7 @@ class ChatCompletionsAPI(
         val eventSource = client.newEventSource(request, listener)
 
         awaitClose {
-            diagnostic.diagnostic(TAG) { ("[awaitClose] 关闭eventSource ").toString() }
+            println("[awaitClose] 关闭eventSource ")
             eventSource.cancel()
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
@@ -624,7 +609,7 @@ class ChatCompletionsAPI(
                                             put("url", encodedImage.base64)
                                         })
                                     }.onFailure {
-                                        Logging.diagnostic(TAG, it) { "Provider operation failed" }
+                                        it.printStackTrace()
                                         put("type", "text")
                                         put("text", "")
                                     }
@@ -681,7 +666,7 @@ class ChatCompletionsAPI(
                                             put("url", encodedImage.base64)
                                         })
                                     }.onFailure {
-                                        Logging.diagnostic(TAG, it) { "Provider operation failed" }
+                                        it.printStackTrace()
                                         put("type", "text")
                                         put("text", "")
                                     }
@@ -729,7 +714,7 @@ class ChatCompletionsAPI(
                                         put("url", encodedImage.base64)
                                     })
                                 }.onFailure {
-                                    Logging.diagnostic(TAG, it) { "Tool result image encoding failed" }
+                                    Log.w(TAG, "encode tool result image failed: ${part.url}", it)
                                     put("type", "text")
                                     put("text", "Error: Failed to encode image to base64")
                                 }
@@ -829,7 +814,21 @@ class ChatCompletionsAPI(
         }
     }
 
-    private fun parseTokenUsage(usage: JsonObject?): TokenUsage? = parseChatCompletionsUsage(usage)
+    private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
+        if (jsonObject == null) return null
+        return TokenUsage(
+            promptTokens = jsonObject["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            completionTokens = jsonObject["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            // 各 provider 汇报缓存命中的字段形状不统一，按方言兜底解析（#1576）：
+            // OpenAI 嵌套 -> Moonshot 顶层 cached_tokens -> DeepSeek prompt_cache_hit_tokens
+            cachedTokens =
+            jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+                ?: jsonObject["cached_tokens"]?.jsonPrimitive?.intOrNull
+                ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+                ?: 0
+        )
+    }
 
     private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
         val gonnaSend = filter { it is UIMessagePart.Text || it is UIMessagePart.Image }.size

@@ -19,7 +19,7 @@ import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidator
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
-import me.rerere.rikkahub.data.ai.SafeHttpLoggingInterceptor
+import me.rerere.rikkahub.data.ai.ToolApprovalReviewer
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
@@ -41,15 +41,23 @@ import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.service.memoryDreamKeepAlive
+import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.search.SearchService
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import org.koin.dsl.module
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * 强制 HTTP/1.1 的开关，给 HTTP/2 兼容性不好的代理环境用。
+ * 放在 SharedPreferences 里：OkHttpClient 在启动时就会构建，那时 Settings 可能还没读完，协议只能在构建时同步决定，改了要重启才生效
+ */
+const val FORCE_HTTP1_PREFERENCE = "network_force_http1"
 
 val dataSourceModule = module {
     single {
@@ -167,6 +175,10 @@ val dataSourceModule = module {
         ConversationMetaGenerator(context = get(), providerManager = get(), usageRecorder = get())
     }
 
+    single {
+        ToolApprovalReviewer(context = get(), providerManager = get(), usageRecorder = get())
+    }
+
     single<OkHttpClient> {
         val settingsStore: SettingsStore = get()
         val acceptLang = AcceptLanguageBuilder.fromAndroid(get())
@@ -190,6 +202,11 @@ val dataSourceModule = module {
             .followSslRedirects(true)
             .followRedirects(true)
             .retryOnConnectionFailure(true)
+            .apply {
+                if (get<Context>().readBooleanPreference(FORCE_HTTP1_PREFERENCE, false)) {
+                    protocols(listOf(Protocol.HTTP_1_1))
+                }
+            }
             .addInterceptor { chain ->
                 val networkSetting = settingsStore.settingsFlow.value.networkSetting
                 val currentProxySetting = Triple(
@@ -233,7 +250,6 @@ val dataSourceModule = module {
             }
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
-            .addInterceptor(SafeHttpLoggingInterceptor())
             .build()
         client.also { SearchService.init(it, get()) }
     }
@@ -249,7 +265,7 @@ val dataSourceModule = module {
     single {
         ProviderAccountManager(
             settingsStore = get(),
-            appScope = get<AppScope>(),
+            appScope = get(),
             client = get(),
         )
     }

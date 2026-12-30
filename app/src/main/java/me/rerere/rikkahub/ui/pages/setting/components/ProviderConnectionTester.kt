@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
-import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
@@ -43,6 +42,7 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
@@ -117,21 +117,27 @@ fun ProviderConnectionTestDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val selectedModel = model ?: return@TextButton
-                    val testRequest = connectionTestRequest(selectedModel, internalProvider)
-                    val provider = providerManager.getProviderByType(testRequest.providerSetting)
+                    val testModel = model ?: return@TextButton
+                    // 和聊天一致：模型设置了提供商重写时用重写后的配置（API Key、Base URL 等）发请求
+                    val providerSetting = testModel.findProvider(listOf(internalProvider)) ?: internalProvider
+                    val provider = providerManager.getProviderByType(providerSetting)
                     resetStates()
                     scope.launch {
                         launch {
                             runCatching {
                                 nonStreamingState = UiState.Loading
                                 val result = provider.generateText(
-                                    providerSetting = testRequest.providerSetting,
+                                    providerSetting = providerSetting,
                                     messages = listOf(
                                         UIMessage.system("You are a helpful assistant"),
                                         UIMessage.user("hello"),
                                     ),
-                                    params = testRequest.params
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO
+                                    )
                                 )
                                 val text = result.message.parts
                                     .filterIsInstance<UIMessagePart.Text>()
@@ -143,12 +149,17 @@ fun ProviderConnectionTestDialog(
                             runCatching {
                                 streamingState = UiState.Loading
                                 val flow = provider.streamText(
-                                    providerSetting = testRequest.providerSetting,
+                                    providerSetting = providerSetting,
                                     messages = listOf(
                                         UIMessage.system("You are a helpful assistant"),
                                         UIMessage.user("hello"),
                                     ),
-                                    params = testRequest.params
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO
+                                    )
                                 )
                                 flow.collect { chunk ->
                                     if (chunk is StreamChunk.TextDelta) {
@@ -167,12 +178,18 @@ fun ProviderConnectionTestDialog(
                                     execute = { emptyList() }
                                 )
                                 val result = provider.generateText(
-                                    providerSetting = testRequest.providerSetting,
+                                    providerSetting = providerSetting,
                                     messages = listOf(
                                         UIMessage.system("You are a helpful assistant"),
                                         UIMessage.user("Use the get_current_time tool."),
                                     ),
-                                    params = testRequest.params.copy(tools = listOf(testTool))
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        tools = listOf(testTool),
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO
+                                    )
                                 )
                                 val message = result.message
                                 val toolCall = message.parts
@@ -204,23 +221,6 @@ fun ProviderConnectionTestDialog(
         }
     )
 }
-
-internal data class ConnectionTestRequest(
-    val providerSetting: ProviderSetting,
-    val params: TextGenerationParams,
-)
-
-/** Freeze the selected model and its effective route for all three asynchronous checks. */
-internal fun connectionTestRequest(model: Model, provider: ProviderSetting): ConnectionTestRequest =
-    ConnectionTestRequest(
-        providerSetting = model.providerOverwrite ?: provider,
-        params = TextGenerationParams(
-            model = model,
-            customHeaders = model.customHeaders,
-            customBody = model.customBodies,
-            reasoningLevel = ReasoningLevel.AUTO,
-        ),
-    )
 
 @Composable
 private fun TestResultItem(

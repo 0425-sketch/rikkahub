@@ -51,6 +51,7 @@ import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.nativeRoom
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.remote.RemoteFileStore
@@ -153,7 +154,14 @@ class PromptEnhancementButtonTest {
                 single { ProviderManager(client, app) { _, _ -> error("Unexpected account request") } }
                 single { UsageRecorder(database.usageRecordDao(), scope) }
                 single { SoundEffectPlayer(app) }
-                single { FilesManager(app, FilesRepository(database.managedFileDao()), appScope) }
+                single {
+                    FilesManager(
+                        app,
+                        FilesRepository(database.managedFileDao()),
+                        appScope,
+                        DocumentReader(app.cacheDir)
+                    )
+                }
             })
         }
     }

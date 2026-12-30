@@ -1,5 +1,6 @@
 package me.rerere.ai.provider.providers.openai
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -9,10 +10,8 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,6 +20,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,8 +28,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.BuiltInTools
-import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
@@ -55,20 +55,19 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
-import me.rerere.common.android.Logging
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -84,11 +83,6 @@ private const val TAG = "ResponseAPI"
 internal class ResponsesEndpoint(
     val url: String,
     val capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
-    // Opt-in local observers run after final body validation/authentication. Never affect a request.
-    val observeRequest: ((Request, JsonObject?) -> Unit)? = null,
-    val observationEnabled: () -> Boolean = { true },
-    val observeHttpStatus: ((Int) -> Unit)? = null,
-    val observeCompletedResponse: ((JsonObject) -> Unit)? = null,
     // 构建请求时调用，负责请求头和鉴权；可挂起，以便先刷新 token
     val configureRequest: suspend Request.Builder.() -> Unit,
 )
@@ -134,21 +128,21 @@ class ResponseAPI(
         val request = Request.Builder()
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .addHeader("Content-Type", "application/json")
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        if (endpoint.capabilities.logPayloads) logRequestBody(diagnostic, TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+                val body = response.body.string()
+                throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
             }
 
             val bodyStr = response.body.string()
-            if (endpoint.capabilities.logPayloads) diagnostic.diagnostic(TAG) { "generateText: $bodyStr" }
+            logResponseContent(TAG) { "generateText: $bodyStr" }
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             parseResponseOutput(bodyJson)
         }
@@ -168,44 +162,31 @@ class ResponseAPI(
         val request = Request.Builder()
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        if (endpoint.capabilities.logPayloads) logRequestBody(diagnostic, TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
-        val decoder = ResponseApiStreamDecoder(
-            requireCompletedResponse = endpoint.capabilities.requireCompletedResponse,
-            functionToolNamespace = endpoint.capabilities.functionToolNamespace,
-            errorMapper = endpoint.capabilities.errorMapper,
-        )
+        val decoder = ResponseApiStreamDecoder()
 
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    diagnostic.diagnostic(TAG) { "onEvent: chunk dropped (${e?.message})" }
+                    Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
 
         val listener = object : EventSourceListener() {
-            private var observedCompletedResponse = false
-
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
                 type: String?,
                 data: String
             ) {
-                if (endpoint.capabilities.logPayloads) diagnostic.diagnostic(TAG) { "onEvent: $id/$type $data" }
+                logResponseContent(TAG) { "onEvent: $id/$type $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
-                    if (result.completed && !observedCompletedResponse && endpoint.observeCompletedResponse != null && endpoint.observationEnabled()) {
-                        observedCompletedResponse = true
-                        runCatching {
-                            result.completedResponse?.let(endpoint.observeCompletedResponse)
-                        }
-                    }
                     sendChunks(result.chunks)
                     if (result.completed) close()
                 } catch (e: Throwable) {
@@ -214,48 +195,24 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                val bodyRaw = runCatching { response?.body?.string() }.getOrNull()
-                val error = bodyRaw?.takeIf { it.isNotBlank() }?.let { raw ->
-                    runCatching { Json.parseToJsonElement(raw) }.getOrElse { JsonPrimitive(raw) }
-                }
-                val exception = if (error != null || response?.isSuccessful == false) {
-                    endpoint.capabilities.errorMapper(
-                        error ?: JsonPrimitive("Request failed"),
-                        response?.code,
-                        response?.header("x-request-id"),
-                    )
-                } else {
-                    t ?: IllegalStateException("Response stream interrupted before completion")
-                }
+                t?.printStackTrace()
+                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+
+                val exception = sseFailure(t, response)
+                logResponseContent(TAG) { "onFailure: $exception" }
                 close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {
-                try {
-                    sendChunks(decoder.onClosed())
-                    close()
-                } catch (e: Throwable) {
-                    close(e)
-                }
+                sendChunks(decoder.onClosed())
+                close()
             }
         }
 
-        // Reuse the immutable JSON already serialized for this exact body, including auth retries.
-        // Never re-read or re-parse a request for diagnostics. If another interceptor replaces the
-        // body, record that the wire contents are unavailable instead of claiming a false match.
-        val observedClient = if (endpoint.observeRequest == null || !endpoint.observationEnabled()) client else client.newBuilder()
-            .addNetworkInterceptor { chain ->
-                val wireRequest = chain.request()
-                if (endpoint.observationEnabled()) runCatching {
-                    endpoint.observeRequest.invoke(wireRequest, requestBody.takeIf { wireRequest.body === request.body })
-                }
-                chain.proceed(wireRequest).also { response ->
-                    if (endpoint.observationEnabled()) runCatching { endpoint.observeHttpStatus?.invoke(response.code) }
-                }
-            }.build()
-        val eventSource = observedClient.newEventSource(request, listener)
+        val eventSource = client.newEventSource(request, listener)
 
         awaitClose {
+            println("[awaitClose] 关闭eventSource ")
             eventSource.cancel()
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
@@ -267,11 +224,6 @@ class ResponseAPI(
         params: TextGenerationParams,
         stream: Boolean
     ): JsonObject {
-        capabilities.validateCustomBody(params.customBody)
-        val protectedOverrides = params.customBody.map { it.key }.intersect(capabilities.protectedBodyFields)
-        require(protectedOverrides.isEmpty()) {
-            "ChatGPT 套餐请求不能覆盖这些字段：${protectedOverrides.joinToString()}"
-        }
         return buildJsonObject {
             put("model", params.model.modelId)
             put("stream", stream)
@@ -291,27 +243,28 @@ class ResponseAPI(
             val systemRole = capabilities.systemMessageRole
             if (systemPrompt != null && systemRole == null) put("instructions", systemPrompt)
 
+            val functionTools = buildFunctionTools(params)
+
             // messages
             putJsonArray("input") {
+                if (functionTools.isNotEmpty() && capabilities.functionToolsInInput) {
+                    add(buildJsonObject {
+                        put("type", "additional_tools")
+                        put("role", "developer")
+                        put("tools", functionTools)
+                    })
+                }
                 if (!systemPrompt.isNullOrEmpty() && systemRole != null) {
                     add(buildJsonObject {
                         put("role", systemRole)
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages).forEach { item ->
-                    val namespace = capabilities.functionToolNamespace
-                    val objectItem = item.jsonObject
-                    if (namespace != null && objectItem["type"]?.jsonPrimitive?.contentOrNull == "function_call") {
-                        add(JsonObject(objectItem + ("namespace" to JsonPrimitive(namespace))))
-                    } else {
-                        add(item)
-                    }
-                }
+                buildMessages(messages).forEach { add(it) }
             }
 
             // reasoning
-            val reasoningModel = capabilities.isReasoningModel(params.model)
+            val reasoningModel = params.model.abilities.contains(ModelAbility.REASONING)
             if (reasoningModel) {
                 val reasoning = buildJsonObject {
                     if (capabilities.supportsReasoningSummary) {
@@ -333,68 +286,44 @@ class ResponseAPI(
             // tools
             // Response API 的 tools 是扁平数组, 函数工具和内置工具可以共存, 必须写在同一个 key 下,
             // 否则后写入的会覆盖前者
-            val useFunctionTools =
-                params.model.abilities.contains(ModelAbility.TOOL) && params.tools.isNotEmpty()
-            val selectedBuiltInTools = params.model.tools.filter {
-                capabilities.supportedBuiltInTools?.contains(it) != false
-            }
-            if (useFunctionTools || selectedBuiltInTools.isNotEmpty()) {
-                putJsonArray("tools") {
-                    if (useFunctionTools) {
-                        val functions = buildJsonArray {
-                            params.tools.forEach { tool ->
-                                add(buildJsonObject {
-                                    put("type", "function")
-                                    put("name", tool.name)
-                                    put("description", tool.description)
-                                    put(
-                                        "parameters",
-                                        json.encodeToJsonElement(
-                                            tool.parameters()
-                                        )
-                                    )
-                                    // Response API 不传 strict 时默认按严格模式处理, 会把 schema 里的可选字段全部变成必填,
-                                    // 模型只能给本应省略的字段硬填默认值 (0 / "" / []), 导致工具参数校验失败
-                                    put("strict", false)
-                                })
-                            }
-                        }
-                        val namespace = capabilities.functionToolNamespace
-                        if (namespace == null) {
-                            functions.forEach { add(it) }
-                        } else {
+            val topLevelTools = buildJsonArray {
+                if (!capabilities.functionToolsInInput) functionTools.forEach { add(it) }
+                // built-in tools
+                params.model.tools.forEach { builtInTool ->
+                    when (builtInTool) {
+                        BuiltInTools.Search -> {
                             add(buildJsonObject {
-                                put("type", "namespace")
-                                put("name", namespace)
-                                put("description", "Tools executed by the RikkaHub client on the user's device")
-                                put("tools", functions)
+                                put("type", "web_search")
                             })
                         }
-                    }
-                    // built-in tools
-                    selectedBuiltInTools.forEach { builtInTool ->
-                        when (builtInTool) {
-                            BuiltInTools.Search -> {
-                                add(buildJsonObject {
-                                    put("type", "web_search")
-                                })
-                            }
 
-                            BuiltInTools.UrlContext -> {} // not supported
+                        BuiltInTools.UrlContext -> {} // not supported
 
-                            BuiltInTools.ImageGeneration -> {
-                                add(buildJsonObject {
-                                    put("type", "image_generation")
-                                    put("model", "gpt-image-2.5-sunburst")
-                                })
-                            }
+                        BuiltInTools.ImageGeneration -> if (capabilities.supportsImageGenerationTool) {
+                            add(buildJsonObject {
+                                put("type", "image_generation")
+                                put("model", "gpt-image-2.5-sunburst")
+                            })
                         }
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody).let(capabilities.requestBodyTransform).also {
-            // Validate the final merged JSON, not defaults that custom fields can replace.
-            capabilities.validateRequestBody(it, params)
+            if (topLevelTools.isNotEmpty()) put("tools", topLevelTools)
+        }.mergeCustomBody(params.customBody)
+    }
+
+    private fun buildFunctionTools(params: TextGenerationParams): JsonArray = buildJsonArray {
+        if (ModelAbility.TOOL !in params.model.abilities) return@buildJsonArray
+        params.tools.forEach { tool ->
+            add(buildJsonObject {
+                put("type", "function")
+                put("name", tool.name)
+                put("description", tool.description)
+                put("parameters", json.encodeToJsonElement(tool.parameters()))
+                // Response API 不传 strict 时默认按严格模式处理, 会把 schema 里的可选字段全部变成必填,
+                // 模型只能给本应省略的字段硬填默认值 (0 / "" / []), 导致工具参数校验失败
+                put("strict", false)
+            })
         }
     }
 
@@ -536,7 +465,7 @@ class ResponseAPI(
                                                     put("type", "input_image")
                                                     put("image_url", encoded.base64)
                                                 }.onFailure {
-                                                    Logging.diagnostic(TAG, it) { "Response parsing failed" }
+                                                    it.printStackTrace()
                                                     put("type", "input_text")
                                                     put("text", "Error: Failed to encode image to base64")
                                                 }
@@ -628,7 +557,7 @@ class ResponseAPI(
                                         put("type", "input_image")
                                         put("image_url", encodedImage.base64)
                                     }.onFailure {
-                                        Logging.diagnostic(TAG, it) { "Response parsing failed" }
+                                        it.printStackTrace()
                                         put("type", "input_text")
                                         put("text", "Error: Failed to encode image to base64")
                                     }
@@ -644,7 +573,6 @@ class ResponseAPI(
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
-        Logging.diagnostic(TAG) { "Parsed Responses output" }
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
 
@@ -759,11 +687,21 @@ class ResponseAPI(
                 parts = parts,
             ),
             finishReason = jsonObject["status"]?.jsonPrimitive?.contentOrNull,
-            usage = parseResponsesUsage(jsonObject["usage"]?.jsonObject)
+            usage = parseTokenUsage(jsonObject["usage"]?.jsonObject)
         )
     }
 
-
+    private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
+        if (jsonObject == null) return null
+        return TokenUsage(
+            promptTokens = jsonObject["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            completionTokens = jsonObject["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            cachedTokens =
+            jsonObject["input_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+                ?: 0
+        )
+    }
 }
 
 // function_call_output.output 可以是字符串，也可以是 input_text 等内容数组
@@ -828,16 +766,6 @@ private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
 }
 
 internal data class ResponseProviderCapabilities(
-    val functionToolNamespace: String? = null,
-    val requireCompletedResponse: Boolean = false,
-    val protectedBodyFields: Set<String> = emptySet(),
-    // null preserves the original API Key behavior. A restricted route filters only saved switches.
-    val supportedBuiltInTools: Set<BuiltInTools>? = null,
-    val validateCustomBody: (List<CustomBody>) -> Unit = {},
-    val requestBodyTransform: (JsonObject) -> JsonObject = { it },
-    val validateRequestBody: (JsonObject, TextGenerationParams) -> Unit = { _, _ -> },
-    val errorMapper: (JsonElement, Int?, String?) -> Exception = { error, _, _ -> error.parseErrorDetail() },
-    val logPayloads: Boolean = true,
     val supportsReasoningSummary: Boolean = true,
     val supportEncryptedContent: Boolean = true,
     // 不为 null 时 system 提示以这个角色的消息放在 input 开头，不用 instructions 字段
@@ -846,7 +774,10 @@ internal data class ResponseProviderCapabilities(
     val supportsSamplingParams: Boolean = true,
     // 非推理模型也请求加密推理内容：不保存会话时，自带推理的模型要靠它接上多轮推理
     val alwaysIncludeEncryptedContent: Boolean = false,
-    val isReasoningModel: (Model) -> Boolean = { ModelAbility.REASONING in it.abilities },
+    // 函数工具放在 input 开头的 additional_tools 里，不放进顶层 tools
+    val functionToolsInInput: Boolean = false,
+    // 是否支持服务端的 image_generation 工具
+    val supportsImageGenerationTool: Boolean = true,
     // 推理档位对应的 reasoning.effort（参数依次是档位、模型 id），返回 null 时不带
     val reasoningEffort: (
         ReasoningLevel,

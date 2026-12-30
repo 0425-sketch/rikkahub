@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.datastore
 
-import android.app.Application
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -20,33 +19,20 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import me.rerere.rikkahub.data.ai.prompts.DEFAULT_CHAT_ENHANCEMENT_PROMPT
-import me.rerere.rikkahub.data.ai.prompts.DEFAULT_IMAGE_ENHANCEMENT_PROMPT
 import me.rerere.rikkahub.data.model.Lorebook
-import me.rerere.ai.core.ReasoningLevel
-import me.rerere.ai.provider.providers.chatgpt.CacheDiagnosticMode
-import me.rerere.ai.provider.providers.chatgpt.ChatGPTCacheDiagnostics
-import me.rerere.common.android.Logging
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
 
-// DataStore selects the file replacement API using SDK_INT. Exercise the supported Android path.
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
 class SettingsStoreTest {
     @get:Rule
     val temp = TemporaryFolder()
@@ -69,134 +55,6 @@ class SettingsStoreTest {
     }
 
     private suspend fun reopened(): Settings = open().store.awaitLoaded()
-
-    @Test
-    fun `backup rejects corruption replacement through launches until a new configuration is saved`() = runBlocking {
-        // Marker written by the DataStore corruption handler in the same transaction as the reset.
-        open().disk.edit { prefs -> prefs[SETTINGS_UNAVAILABLE] = true }
-        open().store.apply {
-            incrementLaunchCount()
-            update { it }
-        }
-        val restarted = open().store
-        assertThrows(SettingsUnavailableForBackupException::class.java) {
-            runBlocking { restarted.readForBackup() }
-        }
-
-        restarted.update { it.copy(titlePrompt = "newly configured") }
-        val (settings, count) = open().store.readForBackup()
-        assertEquals("newly configured", settings.titlePrompt)
-        assertEquals(1, count)
-    }
-
-    @Test
-    fun `backup uses committed settings and fails if their fields cannot be decoded`() = runBlocking {
-        val opened = open()
-        val store = opened.store
-        val disk = opened.disk
-        store.update { it.copy(titlePrompt = "committed") }
-        val gate = CompletableDeferred<Unit>()
-        disk.writeGate = gate
-        val saving = launch(start = CoroutineStart.UNDISPATCHED) { store.update { it.copy(titlePrompt = "pending") } }
-        try {
-            assertEquals("pending", store.settingsFlow.value.titlePrompt)
-            assertEquals("committed", store.readForBackup().first.titlePrompt)
-        } finally {
-            gate.complete(Unit)
-            saving.join()
-        }
-        disk.edit { it[SettingsStore.PROVIDERS] = "{invalid sample-secret" }
-        val failure = assertThrows(SettingsUnavailableForBackupException::class.java) {
-            runBlocking { store.readForBackup() }
-        }
-        assertFalse(failure.message.orEmpty().contains("sample-secret"))
-    }
-
-    @Test
-    fun `diagnostic settings default off apply immediately and survive process reopening`() = runBlocking {
-        val store = open().store
-        val initial = store.awaitLoaded()
-        assertFalse(initial.requestLoggingEnabled)
-        assertEquals(CacheDiagnosticMode.OFF, initial.cacheDiagnosticMode)
-        assertFalse(Logging.isRequestLoggingEnabled())
-        assertEquals(CacheDiagnosticMode.OFF, ChatGPTCacheDiagnostics.mode)
-
-        for (mode in listOf(CacheDiagnosticMode.LIGHT, CacheDiagnosticMode.FULL)) {
-            store.update { it.copy(requestLoggingEnabled = true, cacheDiagnosticMode = mode) }
-            assertTrue(Logging.isRequestLoggingEnabled())
-            assertEquals(mode, ChatGPTCacheDiagnostics.mode)
-        }
-        // Simulate process globals being reset before reading the same on-disk store.
-        Logging.setRequestLoggingEnabled(false)
-        ChatGPTCacheDiagnostics.setMode(CacheDiagnosticMode.OFF)
-        val restarted = open().store
-        val restored = restarted.awaitLoaded()
-        assertTrue(restored.requestLoggingEnabled)
-        assertTrue(Logging.isRequestLoggingEnabled())
-        assertEquals(CacheDiagnosticMode.FULL, ChatGPTCacheDiagnostics.mode)
-
-        restarted.update { it.copy(requestLoggingEnabled = false, cacheDiagnosticMode = CacheDiagnosticMode.OFF) }
-        assertFalse(Logging.isRequestLoggingEnabled())
-        assertEquals(CacheDiagnosticMode.OFF, ChatGPTCacheDiagnostics.mode)
-        val disabled = reopened()
-        assertFalse(disabled.requestLoggingEnabled)
-        assertEquals(CacheDiagnosticMode.OFF, disabled.cacheDiagnosticMode)
-    }
-
-    @Test
-    fun `enhancement model and independent rule edits survive reopening`() = runBlocking {
-        val store = open().store
-        val modelId = store.awaitLoaded().chatModelId
-        val chat = "chat\nrule"
-        val image = "image\nrule"
-        store.update { it.copy(promptEnhancementModelId = modelId) }
-        store.update { it.copy(chatEnhancementPrompt = chat) }
-        store.update { it.copy(imageEnhancementPrompt = image) }
-
-        val restarted = open().store
-        val restored = restarted.awaitLoaded()
-        assertEquals(modelId, restored.promptEnhancementModelId)
-        assertEquals(chat, restored.chatEnhancementPrompt)
-        assertEquals(image, restored.imageEnhancementPrompt)
-
-        restarted.update { it.copy(chatEnhancementPrompt = DEFAULT_CHAT_ENHANCEMENT_PROMPT) }
-        val resetChat = reopened()
-        assertEquals(DEFAULT_CHAT_ENHANCEMENT_PROMPT, resetChat.chatEnhancementPrompt)
-        assertEquals(image, resetChat.imageEnhancementPrompt)
-        assertEquals(modelId, resetChat.promptEnhancementModelId)
-
-        val latest = open().store
-        latest.update { it.copy(chatEnhancementPrompt = chat) }
-        latest.update { it.copy(imageEnhancementPrompt = DEFAULT_IMAGE_ENHANCEMENT_PROMPT, promptEnhancementModelId = null) }
-        val resetImage = reopened()
-        assertEquals(chat, resetImage.chatEnhancementPrompt)
-        assertEquals(DEFAULT_IMAGE_ENHANCEMENT_PROMPT, resetImage.imageEnhancementPrompt)
-        assertEquals(null, resetImage.promptEnhancementModelId)
-    }
-
-    @Test
-    fun `enhancement budgets load independently and distinguish unset from off and auto`() = runBlocking {
-        val store = open().store
-        assertEquals(null, store.awaitLoaded().chatEnhancementThinkingBudget)
-        assertEquals(null, store.awaitLoaded().imageEnhancementThinkingBudget)
-        store.update { it.copy(chatEnhancementThinkingBudget = ReasoningLevel.OFF.budgetTokens) }
-
-        val restarted = open().store
-        val restored = restarted.awaitLoaded()
-        assertEquals(0, restored.chatEnhancementThinkingBudget)
-        assertEquals(null, restored.imageEnhancementThinkingBudget)
-        restarted.update { it.copy(imageEnhancementThinkingBudget = ReasoningLevel.AUTO.budgetTokens) }
-
-        val updated = open().store
-        val both = updated.awaitLoaded()
-        assertEquals(0, both.chatEnhancementThinkingBudget)
-        assertEquals(-1, both.imageEnhancementThinkingBudget)
-        updated.update { it.copy(chatEnhancementThinkingBudget = null) }
-
-        val cleared = reopened()
-        assertEquals(null, cleared.chatEnhancementThinkingBudget)
-        assertEquals(-1, cleared.imageEnhancementThinkingBudget)
-    }
 
     @Test
     fun `typing faster than the disk can write loses no keystroke`() = runBlocking {
@@ -343,6 +201,31 @@ class SettingsStoreTest {
         store.update { it.copy(modeInjections = emptyList()) }
 
         assertEquals(emptyList<Any>(), reopened().modeInjections)
+    }
+
+    @Test
+    fun `a deleted built-in assistant stays deleted and the selection moves to a remaining one`() = runBlocking {
+        val store = open().store
+        val (removed, kept) = DEFAULT_ASSISTANTS
+        store.awaitLoaded()
+        store.selectAssistant(removed.id)
+
+        store.update { settings -> settings.copy(assistants = settings.assistants.filter { it.id != removed.id }) }
+
+        assertEquals(kept.id, store.settingsFlow.value.assistantId)
+        val stored = reopened()
+        assertEquals(listOf(kept.id), stored.assistants.map { it.id })
+        assertEquals(kept.id, stored.assistantId)
+    }
+
+    @Test
+    fun `removing every assistant brings back the built-in ones`() = runBlocking {
+        val store = open().store
+        store.awaitLoaded()
+
+        store.update { it.copy(assistants = emptyList()) }
+
+        assertEquals(DEFAULT_ASSISTANTS.map { it.id }, store.settingsFlow.value.assistants.map { it.id })
     }
 
     @Test

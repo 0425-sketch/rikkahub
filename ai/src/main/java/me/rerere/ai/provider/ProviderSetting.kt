@@ -6,58 +6,39 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlin.uuid.Uuid
 
-/** OAuth credentials are stored in Android's private app storage. Never include tokens in diagnostics. */
+/** 账号登录得到的 OAuth 凭据 */
 @Serializable
 data class OAuthCredential(
     val accessToken: String,
     val refreshToken: String? = null,
+    // access token 过期时间（毫秒时间戳），0 表示未知
     val expiresAt: Long = 0L,
+    // 厂商侧的账号 ID，只用于区分账号
     val accountId: String? = null,
+    // 仅用于界面展示
     val email: String? = null,
-    val plan: String? = null,
-    // Defaults deliberately identify historical Codex credentials as legacy.
-    val protocolVersion: Int = 0,
-    val clientId: String? = null,
-    val issuer: String? = null,
-    val subject: String? = null,
-    val idToken: String? = null,
-    val idTokenNonce: String? = null,
-    val pendingRefresh: ChatGPTPendingRefresh? = null,
-    val grantedScopes: Set<String> = emptySet(),
-    val tokenType: String = "Bearer",
-    val savedAt: Long = 0L,
 ) {
-    val isOfficialChatGPT: Boolean
-        get() = protocolVersion == 1 && issuer == "https://auth.openai.com" &&
-            !clientId.isNullOrBlank() && clientId != "dynamic_agent_client" && !subject.isNullOrBlank()
+    override fun toString(): String =
+        "OAuthCredential(accessToken=${accessToken.masked()}, refreshToken=${refreshToken?.masked()}, " +
+            "expiresAt=$expiresAt, accountId=$accountId, email=$email)"
 
-    val hasChatGPTPlanAccess: Boolean
-        get() = isOfficialChatGPT && pendingRefresh == null && "chatgpt.tokens.use.direct" in grantedScopes
-
-    override fun toString(): String = "OAuthCredential(tokens=[REDACTED], expiresAt=$expiresAt, protocolVersion=$protocolVersion)"
+    private fun String.masked(): String = if (length <= 8) "***" else "${take(4)}***${takeLast(4)}"
 }
 
-/** A rotated response awaiting signing-key recovery. It must never authorize API requests. */
-@Serializable
-data class ChatGPTPendingRefresh(
-    val accessToken: String,
-    val refreshToken: String? = null,
-    val idToken: String? = null,
-    val tokenType: String = "Bearer",
-    val expiresIn: Long? = null,
-    val scope: String? = null,
-    val receivedAt: Long,
-) {
-    override fun toString(): String = "ChatGPTPendingRefresh(tokens=[REDACTED])"
-}
-
-/** The registration survives sign-out; tokens never belong in this record. */
+/**
+ * RikkaHub 在某个 ChatGPT 账号的某个工作区下的客户端注册，首次登录时由 OpenAI 签发。
+ * 同一个邮箱可以有多份，用 [clientId] 区分。
+ *
+ * 里面没有密钥。退出登录后也保留，再次登录同一账号时沿用，用户在 ChatGPT 里设置的用量上限才不会丢。
+ */
 @Serializable
 data class ChatGPTRegistration(
     val clientId: String,
-    val issuer: String = "https://auth.openai.com",
+    // ID token 的 sub，重新登录时用来确认还是同一个账号。已经签发、但登录没走完时还不知道
     val subject: String? = null,
     val email: String? = null,
+    // 用户是否允许使用套餐额度，没允许时下次登录要重新征求同意
+    val planUsageGranted: Boolean = true,
 )
 
 @Serializable
@@ -291,7 +272,7 @@ sealed class ProviderSetting {
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
         override val credential: OAuthCredential? = null,
-        val chatGPTRegistration: ChatGPTRegistration? = null,
+        val registration: ChatGPTRegistration? = null,
     ) : Account() {
         override fun withCredential(credential: OAuthCredential?): Account = copy(credential = credential)
 

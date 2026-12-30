@@ -28,7 +28,7 @@ import kotlin.uuid.Uuid
 /** Use the account-specific model list, both when configuring the provider and before each request. */
 fun siwcHistoryModels(providers: List<ProviderSetting>): List<Pair<ProviderSetting.ChatGPT, Model>> =
     providers.filterIsInstance<ProviderSetting.ChatGPT>()
-        .filter { it.enabled && it.credential?.hasChatGPTPlanAccess == true }
+        .filter { it.enabled && it.credential != null && it.registration?.planUsageGranted == true }
         .flatMap { account ->
             account.models.filter {
                 it.type == ModelType.CHAT && Modality.IMAGE in it.inputModalities && Modality.TEXT in it.outputModalities

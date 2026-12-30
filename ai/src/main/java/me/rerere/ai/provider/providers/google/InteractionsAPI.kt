@@ -1,6 +1,6 @@
 package me.rerere.ai.provider.providers.google
 
-import me.rerere.common.android.Logging
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -50,20 +50,20 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import me.rerere.common.http.stringOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -122,15 +122,14 @@ internal class InteractionsAPI(
         val requestBody = buildRequestBody(messages, params, stream = true)
         val request = buildRequest(providerSetting, params, requestBody)
 
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         val decoder = InteractionsStreamDecoder(fallbackModel = params.model.modelId)
 
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    diagnostic.diagnostic(TAG) { "onEvent: chunk dropped (${e?.message})" }
+                    Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
@@ -142,13 +141,13 @@ internal class InteractionsAPI(
                 type: String?,
                 data: String
             ) {
-                diagnostic.diagnostic(TAG) { "onEvent: $id/$type $data" }
+                logResponseContent(TAG) { "onEvent: $id/$type $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
                     if (result.completed) close()
                 } catch (e: Throwable) {
-                    diagnostic.diagnostic(TAG, e) { "Failed to parse stream event: $data" }
+                    Log.e(TAG, "Failed to parse stream event", e)
                     close(e)
                 }
             }
@@ -164,7 +163,7 @@ internal class InteractionsAPI(
                         exception = Exception("Unknown error: ${response.code}")
                     }
                 } catch (e: Throwable) {
-                    diagnostic.diagnostic(TAG) { "onFailure: failed to parse from $bodyRaw" }
+                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                 } finally {
                     close(exception ?: Exception("Stream failed"))
                 }
@@ -194,7 +193,7 @@ internal class InteractionsAPI(
             .url(url)
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .configureSessionHeaders(url, params.sessionId)
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
         return authorize(providerSetting, request)
@@ -280,7 +279,8 @@ internal class InteractionsAPI(
         }
         ReasoningLevel.LOW -> "low"
         ReasoningLevel.MEDIUM -> "medium"
-        else -> "high" // HIGH, XHIGH, MAX
+        ReasoningLevel.HIGH -> "high"
+        ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "xhigh"
     }
 
     internal fun buildInput(messages: List<UIMessage>): JsonArray = buildJsonArray {
@@ -588,9 +588,5 @@ internal fun parseInteractionsUsage(usage: JsonObject?): TokenUsage? {
         completionTokens = count("total_output_tokens") + count("total_thought_tokens"),
         totalTokens = count("total_tokens"),
         cachedTokens = count("total_cached_tokens"),
-        completionTokensReported = usage["total_output_tokens"]?.jsonPrimitiveOrNull?.intOrNull != null ||
-            usage["total_thought_tokens"]?.jsonPrimitiveOrNull?.intOrNull != null,
-        promptTokensReported = usage["total_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull != null,
-        cachedTokensReported = usage["total_cached_tokens"]?.jsonPrimitiveOrNull?.intOrNull != null,
     )
 }

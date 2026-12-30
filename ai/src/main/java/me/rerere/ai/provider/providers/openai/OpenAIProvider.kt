@@ -1,6 +1,5 @@
 package me.rerere.ai.provider.providers.openai
 
-import me.rerere.common.android.Logging
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -209,6 +208,8 @@ class OpenAIProvider(
                 .mergeCustomBody(params.customBody)
         )
 
+        logRequestBody(TAG, "generateImage") { requestBody.toString() }
+
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/images/generations")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
@@ -217,9 +218,6 @@ class OpenAIProvider(
             .post(requestBody.toRequestBody("application/json".toMediaType()))
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
-
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "generateImage") { requestBody }
 
         val items = withContext(Dispatchers.IO) {
             val response = client.newCall(request).await()

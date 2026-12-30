@@ -9,9 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.CustomBody
-import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.StreamChunkHandler
@@ -46,7 +44,7 @@ class TranslationHandler(
             // Use regular translation with prompt
             val prompt = settings.translatePrompt.applyPlaceholders(
                 "source_text" to sourceText,
-                "target_lang" to targetLanguage.toString(),
+                "target_lang" to targetLanguage.getDisplayName(Locale.ENGLISH),
             )
 
             var messages = listOf(UIMessage.user(prompt))
@@ -55,7 +53,10 @@ class TranslationHandler(
             providerHandler.streamText(
                 providerSetting = provider,
                 messages = messages,
-                params = translationGenerationParams(model, provider, settings.translateThinkingBudget),
+                params = TextGenerationParams(
+                    model = model,
+                    reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
+                ),
             ).collect { chunk ->
                 messages = streamChunkHandler.handle(messages, chunk)
                 val translatedText = messages.lastOrNull()?.toText() ?: ""
@@ -97,19 +98,4 @@ class TranslationHandler(
             }
         }
     }.flowOn(Dispatchers.IO)
-}
-
-/** ChatGPT 的模型请求覆盖同样用于翻译，确保最终请求接受同一套协议校验。 */
-internal fun translationGenerationParams(
-    model: Model,
-    provider: ProviderSetting,
-    thinkingBudget: Int,
-): TextGenerationParams {
-    val isChatGPT = (model.providerOverwrite ?: provider) is ProviderSetting.ChatGPT
-    return TextGenerationParams(
-        model = model,
-        reasoningLevel = ReasoningLevel.fromBudgetTokens(thinkingBudget),
-        customHeaders = if (isChatGPT) model.customHeaders else emptyList(),
-        customBody = if (isChatGPT) model.customBodies else emptyList(),
-    )
 }

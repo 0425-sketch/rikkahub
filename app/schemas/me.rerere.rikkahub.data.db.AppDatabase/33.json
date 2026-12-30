@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 33,
-    "identityHash": "c69b051640e10b9d7611a1a3157ff136",
+    "identityHash": "4f4fdab22c6285532d14f7736323b104",
     "entities": [
       {
         "tableName": "ConversationEntity",
@@ -280,13 +280,14 @@
         },
         "indices": [
           {
-            "name": "index_message_node_conversation_id",
+            "name": "index_message_node_conversation_id_node_index",
             "unique": false,
             "columnNames": [
-              "conversation_id"
+              "conversation_id",
+              "node_index"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id` ON `${TABLE_NAME}` (`conversation_id`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id_node_index` ON `${TABLE_NAME}` (`conversation_id`, `node_index`)"
           }
         ],
         "foreignKeys": [
@@ -937,7 +938,7 @@
       },
       {
         "tableName": "usage_record",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `created_at` INTEGER NOT NULL, `source` TEXT NOT NULL, `provider_id` TEXT, `model_id` TEXT, `model_name` TEXT, `assistant_id` TEXT, `conversation_id` TEXT, `prompt_tokens` INTEGER NOT NULL, `completion_tokens` INTEGER NOT NULL, `cached_tokens` INTEGER NOT NULL, `prompt_tokens_reported` INTEGER NOT NULL DEFAULT 0, `cached_tokens_reported` INTEGER NOT NULL DEFAULT 0, `cache_write_tokens` INTEGER)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `created_at` INTEGER NOT NULL, `source` TEXT NOT NULL, `provider_id` TEXT, `model_id` TEXT, `model_name` TEXT, `assistant_id` TEXT, `conversation_id` TEXT, `prompt_tokens` INTEGER NOT NULL, `completion_tokens` INTEGER NOT NULL, `cached_tokens` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -999,25 +1000,6 @@
             "columnName": "cached_tokens",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "promptTokensReported",
-            "columnName": "prompt_tokens_reported",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "cachedTokensReported",
-            "columnName": "cached_tokens_reported",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "cacheWriteTokens",
-            "columnName": "cache_write_tokens",
-            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -1041,7 +1023,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c69b051640e10b9d7611a1a3157ff136')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4f4fdab22c6285532d14f7736323b104')"
     ]
   }
 }

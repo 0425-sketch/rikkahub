@@ -20,31 +20,13 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
-    // Optional account catalog metadata; other provider routes do not use it.
+    // Preserve the individual efforts for the two prompt enhancement controls.
     val chatGPTCapabilities: ChatGPTModelCapabilities? = null,
-    // Legacy settings have no provenance, so their editable fields keep the user's saved values.
-    val chatGPTCatalogFields: Set<ChatGPTCatalogField> = emptySet(),
 )
 
 @Serializable
-enum class ChatGPTCatalogField {
-    INPUT_MODALITIES, OUTPUT_MODALITIES, ABILITIES, CONTEXT_LENGTH;
+data class ChatGPTModelCapabilities(val reasoningEfforts: List<String> = emptyList())
 
-    companion object {
-        val capabilities = setOf(INPUT_MODALITIES, OUTPUT_MODALITIES, ABILITIES)
-        val all = capabilities + CONTEXT_LENGTH
-    }
-}
-
-@Serializable
-data class ChatGPTModelCapabilities(
-    val reasoningEfforts: List<String> = emptyList(),
-    val defaultReasoningEffort: String? = null,
-    val supportsReasoningSummary: Boolean? = null,
-    val supportsWebSearch: Boolean? = null,
-)
-
-/** AUTO leaves the server default untouched; explicit levels require account catalog evidence. */
 fun Model.supportedChatGPTReasoningLevels(): List<ReasoningLevel> = ReasoningLevel.entries.filter {
     it == ReasoningLevel.AUTO || it.effort in chatGPTCapabilities?.reasoningEfforts.orEmpty()
 }

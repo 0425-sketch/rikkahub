@@ -2,7 +2,6 @@ package me.rerere.rikkahub.data.datastore
 
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
-import me.rerere.ai.provider.providers.chatgpt.CacheDiagnosticMode
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
@@ -92,14 +91,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(DISPLAY_SETTING, Settings::displaySetting) { copy(displaySetting = it) },
         json(NETWORK_SETTING, Settings::networkSetting) { copy(networkSetting = it) },
         plain(DEVELOPER_MODE, Settings::developerMode) { copy(developerMode = it) },
-        plain(REQUEST_LOGGING_ENABLED, Settings::requestLoggingEnabled) { copy(requestLoggingEnabled = it) },
-        SettingsField(
-            CACHE_DIAGNOSTIC_MODE,
-            Settings::cacheDiagnosticMode,
-            { copy(cacheDiagnosticMode = it) },
-            encode = { it.name },
-            decode = { name -> CacheDiagnosticMode.entries.find { it.name == name } ?: CacheDiagnosticMode.OFF },
-        ),
 
         // 模型选择
         json(FAVORITE_MODELS, Settings::favoriteModels) { copy(favoriteModels = it) },
@@ -123,6 +114,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(ENABLE_SUGGESTION, Settings::enableSuggestion) { copy(enableSuggestion = it) },
         uuid(IMAGE_GENERATION_MODEL, Settings::imageGenerationModelId) { copy(imageGenerationModelId = it) },
         plain(ENABLE_AUTO_TITLE, Settings::enableAutoTitle) { copy(enableAutoTitle = it) },
+        plain(ENABLE_TOOL_AUTO_APPROVAL, Settings::enableToolAutoApproval) { copy(enableToolAutoApproval = it) },
         plain(TITLE_PROMPT, Settings::titlePrompt) { copy(titlePrompt = it) },
         plain(TRANSLATION_PROMPT, Settings::translatePrompt) { copy(translatePrompt = it) },
         plain(TRANSLATE_THINKING_BUDGET, Settings::translateThinkingBudget) { copy(translateThinkingBudget = it) },
@@ -152,6 +144,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },
+        json(CHATGPT_REGISTRATIONS, Settings::chatGPTRegistrations) { copy(chatGPTRegistrations = it) },
 
         // 助手
         uuid(SELECT_ASSISTANT, Settings::assistantId) { copy(assistantId = it) },
@@ -209,9 +202,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // 赞助提醒
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },
-        plain(CHATGPT_TOOL_MIGRATION_NOTICE_PENDING, Settings::chatGPTToolMigrationNoticePending) {
-            copy(chatGPTToolMigrationNoticePending = it)
-        },
     )
 }
 

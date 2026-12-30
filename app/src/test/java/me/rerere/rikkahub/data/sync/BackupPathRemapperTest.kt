@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
-import me.rerere.ai.provider.ChatGPTPendingRefresh
 import me.rerere.ai.provider.ChatGPTRegistration
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.OAuthCredential
@@ -115,31 +114,30 @@ class BackupPathRemapperTest {
         assertEquals(target("upload/photo.png"), URI((mapped.displaySetting.userAvatar as Avatar.Image).url).path)
     }
 
-    @Test fun `portable restore strips pending OAuth state but keeps reusable registration and model configuration`() {
+    @Test fun `portable restore strips OAuth credentials but keeps reusable registration and model configuration`() {
         val registration = ChatGPTRegistration(clientId = "oaiapp_synthetic", subject = "synthetic-user")
         val credential = OAuthCredential(
-            accessToken = "current-secret", refreshToken = "current-refresh", idTokenNonce = "old-nonce",
-            pendingRefresh = ChatGPTPendingRefresh("pending-secret", "pending-refresh", "pending-id", receivedAt = 1),
+            accessToken = "current-secret", refreshToken = "current-refresh",
         )
         val account = ProviderSetting.ChatGPT(
-            name = "Keep account", credential = credential, chatGPTRegistration = registration,
+            name = "Keep account", credential = credential, registration = registration,
             models = listOf(Model(modelId = "same-model")),
         )
         val nested = ProviderSetting.OpenAI(models = listOf(Model(modelId = "override", providerOverwrite = account)))
         val settings = Settings(providers = listOf(account, nested))
         val exported = remapper().settings(settings).withoutChatGPTCredentials()
         val wire = JsonInstant.encodeToString(exported)
-        for (secret in listOf("current-secret", "current-refresh", "old-nonce", "pending-secret", "pending-refresh", "pending-id")) {
+        for (secret in listOf("current-secret", "current-refresh")) {
             assertFalse(wire.contains(secret))
         }
         val reopened = JsonInstant.decodeFromString<Settings>(wire)
         val restoredAccount = reopened.providers.first() as ProviderSetting.ChatGPT
         assertNull(restoredAccount.credential)
-        assertEquals(registration, restoredAccount.chatGPTRegistration)
+        assertEquals(registration, restoredAccount.registration)
         assertEquals(account.models, restoredAccount.models)
         val override = reopened.providers[1].models.single().providerOverwrite as ProviderSetting.ChatGPT
         assertNull(override.credential)
-        assertEquals(registration, override.chatGPTRegistration)
+        assertEquals(registration, override.registration)
         assertEquals(credential, (settings.providers.first() as ProviderSetting.ChatGPT).credential)
     }
 }

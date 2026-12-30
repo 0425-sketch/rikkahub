@@ -1,30 +1,29 @@
 package me.rerere.ai.provider.providers.chatgpt
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.flow.toList
-import me.rerere.ai.provider.CustomBody
-import me.rerere.ai.provider.BuiltInTools
-import org.junit.Assert.assertThrows
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import me.rerere.ai.provider.Modality
-import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.BuiltInTools
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
-import me.rerere.ai.provider.ChatGPTCatalogField
 import me.rerere.ai.provider.OAuthCredential
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.providers.openai.ResponseAPI
-import me.rerere.ai.provider.providers.openai.ResponseProviderCapabilities
 import me.rerere.ai.provider.supportsBuiltInSearch
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.util.json
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,15 +33,15 @@ import org.junit.Test
 class ChatGPTProviderTest {
     private val api = ResponseAPI(OkHttpClient())
 
-    private fun chatGPTBody(
+    private fun requestBody(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         sessionId: String? = "session-1",
-    ) = api.buildRequestBody(chatGPTCapabilities(params.model), messages, params.copy(sessionId = sessionId, reasoningLevel = ReasoningLevel.AUTO), stream = true)
+    ) = api.buildRequestBody(CHATGPT_CAPABILITIES, messages, params.copy(sessionId = sessionId), stream = true)
 
     @Test
     fun `system prompt becomes leading developer message instead of instructions`() {
-        val body = chatGPTBody(
+        val body = requestBody(
             messages = listOf(UIMessage.system("Be brief."), UIMessage.user("hello")),
             params = TextGenerationParams(model = Model(modelId = "gpt-5.5")),
         )
@@ -57,7 +56,7 @@ class ChatGPTProviderTest {
 
     @Test
     fun `no developer message without system prompt`() {
-        val body = chatGPTBody(
+        val body = requestBody(
             messages = listOf(UIMessage.user("hello")),
             params = TextGenerationParams(model = Model(modelId = "gpt-5.5")),
         )
@@ -69,7 +68,7 @@ class ChatGPTProviderTest {
 
     @Test
     fun `streams without storage and drops unsupported parameters`() {
-        val body = chatGPTBody(
+        val body = requestBody(
             messages = listOf(UIMessage.user("hello")),
             // 非推理模型名，ResponseAPI 会带上 temperature/top_p
             params = TextGenerationParams(
@@ -91,7 +90,7 @@ class ChatGPTProviderTest {
 
     @Test
     fun `always includes encrypted reasoning and prompt cache key`() {
-        val body = chatGPTBody(
+        val body = requestBody(
             messages = listOf(UIMessage.user("hello")),
             params = TextGenerationParams(model = Model(modelId = "gpt-5.5")),
             sessionId = "conversation-42",
@@ -106,7 +105,7 @@ class ChatGPTProviderTest {
 
     @Test
     fun `keeps include from reasoning models and omits missing cache key`() {
-        val body = chatGPTBody(
+        val body = requestBody(
             messages = listOf(UIMessage.user("hello")),
             params = TextGenerationParams(
                 model = Model(modelId = "gpt-5.5", abilities = listOf(ModelAbility.REASONING)),
@@ -115,13 +114,12 @@ class ChatGPTProviderTest {
         )
 
         assertEquals(1, body["include"]!!.jsonArray.size)
-        // AUTO effort and no advertised reasoning summary do not invent a capability.
-        assertFalse("summary" in (body["reasoning"]?.jsonObject.orEmpty()))
+        assertTrue("reasoning" in body)
         assertNull(body["prompt_cache_key"])
     }
 
     @Test
-    fun `parses visible account models`() {
+    fun `parses visible models`() {
         val models = parseChatGPTModels(
             """
             {
@@ -158,34 +156,22 @@ class ChatGPTProviderTest {
         assertEquals(listOf(Modality.TEXT, Modality.IMAGE), full.inputModalities)
         assertEquals(listOf(ModelAbility.TOOL, ModelAbility.REASONING), full.abilities)
         assertEquals(272000, full.contextLength)
-        assertEquals(ChatGPTCatalogField.all, full.chatGPTCatalogFields)
+        assertEquals(listOf("low"), full.chatGPTCapabilities?.reasoningEfforts)
         val mini = models[1]
         assertEquals(listOf(Modality.TEXT), mini.inputModalities)
         assertEquals(listOf(ModelAbility.TOOL), mini.abilities)
+        assertEquals(emptyList<String>(), mini.chatGPTCapabilities?.reasoningEfforts)
     }
 
     @Test
-    fun `catalog window precedes the registry and absent or invalid unknown windows stay unknown`() {
-        val models = parseChatGPTModels(
-            """{"models":[
-                {"slug":"deepseek-v4-flash","visibility":"list","context_window":4096},
-                {"slug":"deepseek-v4-flash-vision-exp","visibility":"list"},
-                {"slug":"fixture-unlisted","visibility":"list","context_window":-5},
-                {"slug":"fixture-unlisted-b","visibility":"list","context_window":"invalid"}
-            ]}""",
-        )
-        assertEquals(listOf(4096, 1_000_000, 0, 0), models.map { it.contextLength })
-    }
-
-    @Test
-    fun `does not expose hidden models or infer image capability`() {
+    fun `falls back to all models when none are listed`() {
         val models = parseChatGPTModels(
             """{"models": [{"slug": "a", "display_name": "A", "visibility": "hide"}]}"""
         )
 
-        assertTrue(models.isEmpty())
-        val listed = parseChatGPTModels("""{"models":[{"slug":"b","visibility":"list"}]}""")
-        assertEquals(listOf(Modality.TEXT), listed.single().inputModalities)
+        assertEquals(listOf("a"), models.map { it.modelId })
+        // 没给 input_modalities 时默认文本 + 图片
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), models.single().inputModalities)
     }
 
     @Test
@@ -220,154 +206,69 @@ class ChatGPTProviderTest {
     }
 
     @Test
-    fun `catalog reasoning capabilities survive persistence and govern requests`() {
-        val model = parseChatGPTModels("""{"models":[{"visibility":"list","slug":"reasoning-model","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"default_reasoning_level":"low","supports_reasoning_summary_parameter":false,"supports_search_tool":false}]}""").single()
-        val restored = json.decodeFromString<Model>(json.encodeToString(model))
-        assertEquals(model.chatGPTCapabilities, restored.chatGPTCapabilities)
-        val defaultBody = api.buildRequestBody(chatGPTCapabilities(restored), listOf(UIMessage.user("hello")), TextGenerationParams(restored, reasoningLevel = ReasoningLevel.AUTO), true)
-        // AUTO preserves the service default instead of inventing an effort.
-        assertNull(defaultBody["reasoning"])
-        val highBody = api.buildRequestBody(chatGPTCapabilities(restored), listOf(UIMessage.user("hello")), TextGenerationParams(restored, reasoningLevel = ReasoningLevel.HIGH), true)
-        assertEquals("high", highBody.getValue("reasoning").jsonObject.getValue("effort").jsonPrimitive.content)
-        assertFalse("summary" in highBody.getValue("reasoning").jsonObject)
-        assertThrows(IllegalArgumentException::class.java) {
-            api.buildRequestBody(chatGPTCapabilities(restored), listOf(UIMessage.user("hello")), TextGenerationParams(restored, reasoningLevel = ReasoningLevel.MAX), true)
-        }
-        val savedSearchBody = api.buildRequestBody(chatGPTCapabilities(restored), listOf(UIMessage.user("hello")), TextGenerationParams(restored.copy(tools = setOf(BuiltInTools.Search)), reasoningLevel = ReasoningLevel.AUTO), true)
-        assertNull(savedSearchBody["tools"])
-        assertTrue(savedSearchBody.getValue("input").jsonArray.isNotEmpty())
-    }
-
-    @Test
-    fun `custom body cannot reenable unsupported plan parameters`() {
-        for (field in listOf("temperature", "max_output_tokens", "previous_response_id", "background", "metadata")) {
-            val error = assertThrows(IllegalArgumentException::class.java) {
-                chatGPTBody(
-                    listOf(UIMessage.user("hello")),
-                    TextGenerationParams(
-                        model = Model(modelId = "available-model"),
-                        customBody = listOf(CustomBody(field, JsonPrimitive("unsupported"))),
-                    ),
-                )
-            }
-            assertTrue(error.message.orEmpty().contains(field))
-        }
-    }
-
-    @Test
-    fun `custom overrides cannot erase history or replace routed model and client tools`() {
-        for (key in listOf("model", "input", "tools", "stream", "store")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                chatGPTBody(
-                    listOf(UIMessage.user("hello")),
-                    TextGenerationParams(Model(modelId = "available-model"), customBody = listOf(CustomBody(key, JsonPrimitive("bad")))),
-                )
-            }
-        }
-    }
-
-    @Test
-    fun `saved incompatible image and URL switches do not block ordinary text`() {
-        val body = chatGPTBody(
-            listOf(UIMessage.user("测试")),
-            TextGenerationParams(Model(modelId = "available-model", tools = setOf(BuiltInTools.ImageGeneration, BuiltInTools.UrlContext))),
+    fun `function tools go into additional_tools and image generation is dropped`() {
+        val tool = Tool(
+            name = "get_time",
+            description = "Get the time",
+            parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
+            execute = { emptyList() },
         )
-        assertNull(body["tools"])
-        assertEquals("测试", body.getValue("input").jsonArray.single().jsonObject.getValue("content").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `explicit advanced image tool gets a targeted error instead of silent removal`() {
-        val error = assertThrows(IllegalArgumentException::class.java) {
-            chatGPTBody(
-                listOf(UIMessage.user("draw")),
-                TextGenerationParams(
-                    Model(modelId = "available-model"),
-                    customBody = listOf(CustomBody("tools", json.parseToJsonElement("""[{"type":"image_generation"}]"""))),
+        val body = requestBody(
+            messages = listOf(UIMessage.system("Be brief."), UIMessage.user("hello")),
+            params = TextGenerationParams(
+                model = Model(
+                    modelId = "gpt-5.5",
+                    abilities = listOf(ModelAbility.TOOL),
+                    tools = setOf(BuiltInTools.Search, BuiltInTools.ImageGeneration),
                 ),
-            )
-        }
-        assertTrue(error.message.orEmpty().contains("image_generation"))
-        assertTrue(error.message.orEmpty().contains("高级自定义请求"))
-    }
-
-    @Test
-    fun `explicit unsupported tool choice is rejected only on ChatGPT route`() {
-        val params = TextGenerationParams(
-            Model(modelId = "available-model"),
-            customBody = listOf(CustomBody("tool_choice", json.parseToJsonElement("""{"type":"image_generation"}"""))),
-        )
-        val error = assertThrows(IllegalArgumentException::class.java) {
-            chatGPTBody(listOf(UIMessage.user("draw")), params)
-        }
-        assertTrue(error.message.orEmpty().contains("tool_choice"))
-        assertTrue(error.message.orEmpty().contains("image_generation"))
-        val apiKeyBody = api.buildRequestBody(ResponseProviderCapabilities(), listOf(UIMessage.user("draw")), params, stream = true)
-        assertEquals("image_generation", apiKeyBody.getValue("tool_choice").jsonObject.getValue("type").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `filtering saved image generation preserves vision search and client function tools`() {
-        val imageUrl = "https://example.invalid/cat.png"
-        val body = chatGPTBody(
-            listOf(UIMessage.user("Describe").copy(parts = listOf(UIMessagePart.Text("Describe"), UIMessagePart.Image(imageUrl)))),
-            TextGenerationParams(
-                model = Model(modelId = "available-model", abilities = listOf(ModelAbility.TOOL), inputModalities = listOf(Modality.TEXT, Modality.IMAGE), tools = setOf(BuiltInTools.Search, BuiltInTools.ImageGeneration)),
-                tools = listOf(Tool(name = "mcp_example", description = "Client tool", execute = { listOf(UIMessagePart.Text("ok")) })),
+                tools = listOf(tool),
             ),
         )
-        val contents = body.getValue("input").jsonArray.single().jsonObject.getValue("content").jsonArray
-        assertEquals(imageUrl, contents.single { it.jsonObject["type"]?.jsonPrimitive?.content == "input_image" }.jsonObject["image_url"]?.jsonPrimitive?.content)
-        val tools = body.getValue("tools").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("namespace", "web_search"), tools.map { it.getValue("type").jsonPrimitive.content })
-        assertEquals("mcp_example", tools.first().getValue("tools").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
-    }
 
-    @Test
-    fun `API key Responses keeps its original hosted image and search tools`() {
-        val body = api.buildRequestBody(
-            ResponseProviderCapabilities(),
-            listOf(UIMessage.user("draw")),
-            TextGenerationParams(Model(modelId = "api-model", tools = linkedSetOf(BuiltInTools.Search, BuiltInTools.ImageGeneration))),
-            stream = true,
+        val input = body["input"]!!.jsonArray.map { it.jsonObject }
+        assertEquals("additional_tools", input[0]["type"]!!.jsonPrimitive.content)
+        assertEquals("developer", input[0]["role"]!!.jsonPrimitive.content)
+        assertEquals("get_time", input[0]["tools"]!!.jsonArray.single().jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals("Be brief.", input[1]["content"]!!.jsonPrimitive.content)
+        // 顶层只剩下支持的服务端工具
+        assertEquals(
+            listOf("web_search"),
+            body["tools"]!!.jsonArray.map { it.jsonObject["type"]!!.jsonPrimitive.content },
         )
-        assertEquals(listOf("web_search", "image_generation"), body.getValue("tools").jsonArray.map { it.jsonObject.getValue("type").jsonPrimitive.content })
     }
 
     @Test
-    fun `missing models structure is an error instead of fabricated choices`() {
-        assertThrows(IllegalStateException::class.java) { parseChatGPTModels("""{"data":[{"id":"not-a-plan-catalog"}]}""") }
-    }
-
-    @Test
-    fun `admission errors preserve detail status request id and response shape`() {
-        val body = json.parseToJsonElement("""{"detail":"Synthetic admission restriction"}""")
-        val error = parseChatGPTError(body, 403, "req_test") as ChatGPTApiException
-        assertEquals(403, error.status)
-        assertEquals("req_test", error.requestId)
-        assertEquals(body, error.responseBody)
-        assertTrue(error.message.orEmpty().contains("Synthetic admission restriction"))
-    }
-
-    @Test
-    fun `legacy or missing direct scope cannot send model or inference requests`() = runTest {
-        var requests = 0
-        val client = OkHttpClient.Builder().addInterceptor {
-            requests++
-            error("No HTTP request should be made")
+    fun `requests go to the public api with only the bearer token`() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("")
+                .body("""{"models":[]}""".toResponseBody("application/json".toMediaType()))
+                .build()
         }.build()
-        val denied = listOf(
-            OAuthCredential(accessToken = "legacy-test"),
-            OAuthCredential(accessToken = "identity-only", protocolVersion = 1, clientId = "registered", issuer = "https://auth.openai.com", subject = "test-subject", idToken = "synthetic-id", grantedScopes = setOf("openid")),
-        )
-        for (credential in denied) {
-            val provider = ChatGPTProvider(client) { _, _ -> credential }
-            val setting = ProviderSetting.ChatGPT(credential = credential)
-            assertTrue(runCatching { provider.listModels(setting) }.isFailure)
-            assertTrue(runCatching {
-                provider.streamText(setting, listOf(UIMessage.user("hello")), TextGenerationParams(Model(modelId = "available-model"))).toList()
-            }.isFailure)
+        val provider = ChatGPTProvider(client) { _, _ -> OAuthCredential(accessToken = "access", accountId = "user-1") }
+
+        provider.listModels(ProviderSetting.ChatGPT())
+
+        val request = requests.single()
+        assertEquals("https://api.openai.com/v1/models", request.url.toString())
+        assertEquals("Bearer access", request.header("Authorization"))
+        assertNull(request.header("ChatGPT-Account-ID"))
+        assertNull(request.header("originator"))
+    }
+
+    @Test
+    fun `session headers used for prompt caching carry the session id`() {
+        fun headers(sessionId: String?) =
+            Request.Builder().url("https://api.openai.com/v1/responses").configureSession(sessionId).build().headers
+
+        listOf("session-id", "thread-id", "x-client-request-id").forEach {
+            assertEquals("conversation-42", headers("conversation-42")[it])
         }
-        assertEquals(0, requests)
+        assertEquals(0, headers(null).size)
     }
 }

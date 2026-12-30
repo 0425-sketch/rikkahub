@@ -1,7 +1,7 @@
 package me.rerere.ai.provider.providers.claude
 
-import me.rerere.common.android.Logging
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
@@ -66,17 +65,17 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -299,19 +298,19 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .configureReferHeaders(providerSetting.baseUrl)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+            val body = response.body.string()
+            throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -350,7 +349,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestBody.toJsonRequestBody())
             .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .addHeader("Content-Type", "application/json")
@@ -358,14 +357,11 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        val diagnostic = Logging.requestScope(request)
-        logRequestBody(diagnostic, TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // 整个请求体那一行会被 logcat 截断，再逐条打印一遍消息
-        if (diagnostic.isActive()) {
-            requestBody["messages"]!!.jsonArray.forEach { message ->
-                logRequestBody(diagnostic, TAG, "streamText") { message.toString() }
-            }
+        requestBody["messages"]!!.jsonArray.forEach { message ->
+            logRequestBody(TAG, "streamText") { message.toString() }
         }
 
         val decoder = ClaudeStreamDecoder()
@@ -373,7 +369,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    diagnostic.diagnostic(TAG) { "onEvent: chunk dropped (${e?.message})" }
+                    Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
@@ -385,7 +381,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 type: String?,
                 data: String
             ) {
-                diagnostic.diagnostic(TAG) { "onEvent: type=$type, data=$data" }
+                logResponseContent(TAG) { "onEvent: type=$type, data=$data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -396,24 +392,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                var exception = t
+                t?.printStackTrace()
+                Log.e(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response")
 
-                diagnostic.diagnostic(TAG, t) { "Provider operation failed" }
-                diagnostic.diagnostic(TAG) { "onFailure: ${t?.javaClass?.name} ${t?.message} / $response" }
-
-                val bodyRaw = response?.body?.stringSafe()
-                try {
-                    if (!bodyRaw.isNullOrBlank()) {
-                        val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        diagnostic.diagnostic(TAG) { "Error response: $bodyElement" }
-                        exception = bodyElement.parseErrorDetail()
-                    }
-                } catch (e: Throwable) {
-                    diagnostic.diagnostic(TAG) { "onFailure: failed to parse from $bodyRaw" }
-                    diagnostic.diagnostic(TAG, e) { "Provider operation failed" }
-                } finally {
-                    close(exception)
-                }
+                val exception = sseFailure(t, response)
+                logResponseContent(TAG) { "onFailure: $exception" }
+                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {
@@ -425,7 +409,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         val eventSource = client.newEventSource(request, listener)
 
         awaitClose {
-            diagnostic.diagnostic(TAG) { "Closing eventSource" }
+            Log.d(TAG, "Closing eventSource")
             eventSource.cancel()
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
@@ -754,7 +738,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     put("data", encoded.base64)
                 })
             }.onFailure {
-                Logging.diagnostic(TAG, it) { "Image encoding failed" }
+                Log.w(TAG, "encode image failed: $url", it)
                 put("type", "text")
                 put("text", "")
             }
@@ -931,17 +915,13 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         val inputTokens = usageJson["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
         val cachedInputTokens = usageJson["cache_read_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val cachedCreationTokens = usageJson["cache_creation_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val completionTokens = usageJson["output_tokens"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 }
+        val completionTokens = usageJson["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
         val promptTokens = inputTokens + cachedInputTokens + cachedCreationTokens
         return TokenUsage(
             promptTokens = promptTokens,
-            completionTokens = completionTokens ?: 0,
-            completionTokensReported = completionTokens != null,
-            totalTokens = promptTokens + (completionTokens ?: 0),
+            completionTokens = completionTokens,
+            totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
-            promptTokensReported = usageJson["input_tokens"]?.jsonPrimitive?.intOrNull != null,
-            cachedTokensReported = usageJson["cache_read_input_tokens"]?.jsonPrimitive?.intOrNull != null,
-            cacheWriteTokens = usageJson["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 },
         )
     }
 }

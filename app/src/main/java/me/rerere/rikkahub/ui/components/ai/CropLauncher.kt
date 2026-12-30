@@ -60,7 +60,7 @@ internal fun useCropLauncher(
                         }
                         onCroppedImageReady(outputFile.toUri())
                     }.onFailure { error ->
-                        Logging.diagnostic("CropLauncher", error) { "Image crop failed" }
+                        Logging.log("CropLauncher", "crop failed: ${error.message} | ${error.stackTraceToString()}")
                         toaster.show(
                             "Failed to crop image: ${error.message ?: "unknown error"}",
                             type = ToastType.Error

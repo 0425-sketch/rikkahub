@@ -34,8 +34,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import me.rerere.ai.provider.providers.chatgpt.ChatGPTCacheDiagnostics
-import me.rerere.common.android.Logging
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
@@ -44,6 +42,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import me.rerere.rikkahub.data.datastore.migration.PromptEnhancementDefaultsMigration
+import me.rerere.rikkahub.data.datastore.migration.Release1DisplayMigration
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.utils.CrashHandler
@@ -107,6 +106,7 @@ internal fun createSettingsDataStore(
             PreferenceStoreV4Migration(),
             PreferenceStoreV5Migration(),
             PromptEnhancementDefaultsMigration,
+            Release1DisplayMigration,
         ),
         produceFile = { file },
     )
@@ -135,8 +135,6 @@ class SettingsStore internal constructor(
         val DISPLAY_SETTING = stringPreferencesKey("display_setting")
         val NETWORK_SETTING = stringPreferencesKey("network_setting")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
-        val REQUEST_LOGGING_ENABLED = booleanPreferencesKey("request_logging_enabled")
-        val CACHE_DIAGNOSTIC_MODE = stringPreferencesKey("cache_diagnostic_mode")
 
         // 模型选择
         val FAVORITE_MODELS = stringPreferencesKey("favorite_models")
@@ -149,6 +147,7 @@ class SettingsStore internal constructor(
         val ENABLE_SUGGESTION = booleanPreferencesKey("enable_suggestion")
         val IMAGE_GENERATION_MODEL = stringPreferencesKey("image_generation_model")
         val ENABLE_AUTO_TITLE = booleanPreferencesKey("enable_auto_title")
+        val ENABLE_TOOL_AUTO_APPROVAL = booleanPreferencesKey("enable_tool_auto_approval")
         val TITLE_PROMPT = stringPreferencesKey("title_prompt")
         val TRANSLATION_PROMPT = stringPreferencesKey("translation_prompt")
         val TRANSLATE_THINKING_BUDGET = intPreferencesKey("translate_thinking_budget")
@@ -168,6 +167,7 @@ class SettingsStore internal constructor(
 
         // 提供商
         val PROVIDERS = stringPreferencesKey("providers")
+        val CHATGPT_REGISTRATIONS = stringPreferencesKey("chatgpt_registrations")
 
         // 助手
         val SELECT_ASSISTANT = stringPreferencesKey("select_assistant")
@@ -221,7 +221,6 @@ class SettingsStore internal constructor(
 
         // 赞助提醒
         val SPONSOR_ALERT_DISMISSED_AT = intPreferencesKey("sponsor_alert_dismissed_at")
-        val CHATGPT_TOOL_MIGRATION_NOTICE_PENDING = booleanPreferencesKey("chatgpt_tool_migration_notice_pending")
 
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
         internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
@@ -286,7 +285,6 @@ class SettingsStore internal constructor(
                 val preferences = preferencesFlow.first()
                 preferences.toSettings().normalized().also { loaded ->
                     if (preferences[SETTINGS_UNAVAILABLE] == true) replacementDefaults = loaded
-                    applyDiagnosticSettings(loaded)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -324,7 +322,6 @@ class SettingsStore internal constructor(
             // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
             val normalized = updated.normalized()
             val latest = if (normalized == updated) updated else normalized
-            applyDiagnosticSettings(latest)
             state.value = latest
         }
         persist()
@@ -430,10 +427,4 @@ class SettingsStore internal constructor(
             )
         }
     }
-}
-
-/** Applied before publishing state, so disabling diagnostics takes effect before update returns. */
-private fun applyDiagnosticSettings(settings: Settings) {
-    Logging.setRequestLoggingEnabled(settings.requestLoggingEnabled)
-    ChatGPTCacheDiagnostics.setMode(settings.cacheDiagnosticMode)
 }

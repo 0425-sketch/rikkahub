@@ -1,11 +1,11 @@
 package me.rerere.rikkahub.phoneuse
 
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.Settings
 
 /** 屏幕上一个可以操作或带文字的元素，[index] 在下一次 [PhoneController.captureScreen] 之前有效，坐标是屏幕像素 */
@@ -45,7 +45,7 @@ enum class PhoneKey { BACK, HOME, RECENTS, NOTIFICATIONS, ENTER }
 
 /**
  * 操作手机的底层能力，坐标都是屏幕像素。
- * 实现是 github 渠道的无障碍服务，用户在系统设置里开启后才存在；Play 版没有实现。
+ * 实现是 无障碍服务，用户在系统设置里开启后才存在。
  */
 interface PhoneController {
     /**
@@ -80,12 +80,28 @@ interface PhoneController {
 fun isFloatingChatWindowOn(context: Context, settings: Settings): Boolean =
     settings.displaySetting.enableFloatingChatWindow && android.provider.Settings.canDrawOverlays(context)
 
+// 服务类只在 github 渠道里，这里按名字找
+private const val PHONE_USE_SERVICE_CLASS = "me.rerere.rikkahub.phoneuse.PhoneUseAccessibilityService"
+
+/**
+ * 系统无障碍设置里是否勾选了 Phone Use。勾选了不代表服务在运行：
+ * ColorOS 等系统在最近任务里划掉应用后会停掉服务，设置里却仍显示开启，也不会再自动绑定，只能让用户关掉重开。
+ */
+fun isPhoneUseCheckedInSystem(context: Context): Boolean {
+    val enabled = android.provider.Settings.Secure.getString(
+        context.contentResolver,
+        android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ) ?: return false
+    val target = ComponentName(context.packageName, PHONE_USE_SERVICE_CLASS)
+    return enabled.split(':').any { ComponentName.unflattenFromString(it) == target }
+}
+
 /** 无障碍服务连接后把自己登记在这里，工具和设置页从这里拿 */
 class PhoneUseManager {
     companion object {
-        /** Play 版没有无障碍服务；截图和回车键是 Android 11 才有的接口，更低的版本不提供 */
+        /** 截图和回车键是 Android 11 才有的接口，更低的版本不提供 */
         val isSupported: Boolean
-            get() = !BuildConfig.IS_PLAY_STORE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
     }
 
     private val _controller = MutableStateFlow<PhoneController?>(null)

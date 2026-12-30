@@ -7,13 +7,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.FormBody
@@ -24,7 +20,6 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.logging.HttpLoggingInterceptor
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -34,13 +29,8 @@ import kotlin.coroutines.resumeWithException
 
 /** OAuth 2.x 的通用 HTTP、PKCE、授权码和刷新令牌客户端。 */
 class OAuthHttpClient(
-    httpClient: OkHttpClient,
+    private val httpClient: OkHttpClient,
 ) {
-    // OAuth payloads are never handed to HTTP diagnostics, regardless of caller configuration.
-    private val httpClient = httpClient.newBuilder().apply {
-        interceptors().removeAll { it is DiagnosticHttpInterceptor || it is HttpLoggingInterceptor }
-        networkInterceptors().removeAll { it is DiagnosticHttpInterceptor || it is HttpLoggingInterceptor }
-    }.build()
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -74,12 +64,7 @@ class OAuthHttpClient(
         @SerialName("refresh_token") val refreshToken: String? = null,
         @SerialName("id_token") val idToken: String? = null,
         val scope: String? = null,
-    ) {
-        override fun toString(): String = "TokenResponse(tokens=[REDACTED])"
-    }
-
-    /** Standard OAuth uses form encoding; JSON remains available for other providers. */
-    enum class TokenEncoding { FORM, JSON }
+    )
 
     data class Pkce(val verifier: String, val challenge: String)
 
@@ -141,7 +126,14 @@ class OAuthHttpClient(
         val scope: String? = null,
         val resources: List<String> = emptyList(),
         val additionalParameters: Map<String, String> = emptyMap(),
-        val encoding: TokenEncoding = TokenEncoding.FORM,
+    )
+
+    /** RFC 7009 令牌撤销请求。 */
+    data class RevokeTokenRequest(
+        val revocationEndpoint: String,
+        val clientId: String,
+        val token: String,
+        val tokenTypeHint: String? = null,
     )
 
     suspend fun registerClient(
@@ -155,11 +147,7 @@ class OAuthHttpClient(
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
         val text = execute(httpRequest)
-        try {
-            json.decodeFromString(ClientRegistrationResponse.serializer(), text)
-        } catch (_: Exception) {
-            throw TokenProtocolException()
-        }
+        json.decodeFromString(ClientRegistrationResponse.serializer(), text)
     }
 
     fun generatePkce(): Pkce {
@@ -214,27 +202,34 @@ class OAuthHttpClient(
 
     suspend fun refreshToken(request: RefreshTokenRequest): TokenResponse =
         withContext(Dispatchers.IO) {
-            val parameters = buildList {
-                add("grant_type" to "refresh_token")
-                add("refresh_token" to request.refreshToken)
-                add("client_id" to request.clientId)
-                if (!request.clientSecret.isNullOrBlank()) add("client_secret" to request.clientSecret)
-                if (!request.scope.isNullOrBlank()) add("scope" to request.scope)
-                request.resources.forEach { add("resource" to it) }
-                request.additionalParameters.forEach { (name, value) -> add(name to value) }
-            }
-            val body = when (request.encoding) {
-                TokenEncoding.FORM -> FormBody.Builder()
-                    .apply { parameters.forEach { (name, value) -> add(name, value) } }
-                    .build()
-
-                // JSON 对象不能有重复键，多个 resource 只保留最后一个
-                TokenEncoding.JSON -> buildJsonObject {
-                    parameters.forEach { (name, value) -> put(name, value) }
-                }.toString().toRequestBody(JSON_MEDIA_TYPE)
-            }
-            postToken(request.tokenEndpoint, body)
+            val form = FormBody.Builder()
+                .add("grant_type", "refresh_token")
+                .add("refresh_token", request.refreshToken)
+                .add("client_id", request.clientId)
+                .apply {
+                    if (!request.clientSecret.isNullOrBlank()) add("client_secret", request.clientSecret)
+                    if (!request.scope.isNullOrBlank()) add("scope", request.scope)
+                    request.resources.forEach { add("resource", it) }
+                    request.additionalParameters.forEach { (name, value) -> add(name, value) }
+                }
+                .build()
+            postToken(request.tokenEndpoint, form)
         }
+
+    /** 撤销令牌，服务端没有确认时抛出异常。令牌本来就无效也算成功（RFC 7009 2.2）。 */
+    suspend fun revokeToken(request: RevokeTokenRequest) {
+        val form = FormBody.Builder()
+            .add("token", request.token)
+            .add("client_id", request.clientId)
+            .apply { if (!request.tokenTypeHint.isNullOrBlank()) add("token_type_hint", request.tokenTypeHint) }
+            .build()
+        val httpRequest = Request.Builder()
+            .url(request.revocationEndpoint)
+            .header("Accept", "application/json")
+            .post(form)
+            .build()
+        withContext(Dispatchers.IO) { execute(httpRequest) }
+    }
 
     suspend fun requestDeviceAuthorization(
         request: DeviceAuthorizationRequest,
@@ -248,12 +243,7 @@ class OAuthHttpClient(
             .header("Accept", "application/json")
             .post(form)
             .build()
-        val text = execute(httpRequest)
-        try {
-            json.decodeFromString(DeviceAuthorization.serializer(), text)
-        } catch (_: Exception) {
-            throw TokenProtocolException()
-        }
+        json.decodeFromString(DeviceAuthorization.serializer(), execute(httpRequest))
     }
 
     /**
@@ -285,11 +275,7 @@ class OAuthHttpClient(
             val (code, body) = withContext(Dispatchers.IO) {
                 executeRaw(httpRequest).use { it.code to it.body.string() }
             }
-            if (code in 200..299) return try {
-                json.decodeFromString(TokenResponse.serializer(), body)
-            } catch (_: Exception) {
-                throw TokenProtocolException()
-            }
+            if (code in 200..299) return json.decodeFromString(TokenResponse.serializer(), body)
             val error = runCatching {
                 json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
             }.getOrNull()
@@ -299,8 +285,8 @@ class OAuthHttpClient(
                 "access_denied" -> throw DeviceAuthorizationException(error, "Authorization was denied")
                 "expired_token" -> throw DeviceAuthorizationException(error, "Device code expired")
                 else -> throw DeviceAuthorizationException(
-                    safeOAuthError(error) ?: "http_$code",
-                    "OAuth device authorization failed (HTTP $code)",
+                    error ?: "http_$code",
+                    "HTTP $code for ${request.tokenEndpoint}: ${body.take(300)}",
                 )
             }
         }
@@ -314,41 +300,14 @@ class OAuthHttpClient(
             .post(body)
             .build()
         val text = execute(request)
-        return try {
-            json.decodeFromString(TokenResponse.serializer(), text)
-        } catch (_: Exception) {
-            throw TokenProtocolException()
-        }
-    }
-
-    class TokenProtocolException : IOException("OAuth token response was malformed; sign in again")
-
-    class OAuthHttpException(val status: Int, error: String?) : IOException(
-        "OAuth request failed (HTTP $status${safeOAuthError(error)?.let { ", $it" } ?: ""})"
-    ) {
-        val error: String? = safeOAuthError(error)
-    }
-
-    suspend fun revokeToken(endpoint: String, clientId: String, refreshToken: String) = withContext(Dispatchers.IO) {
-        val form = FormBody.Builder().add("token", refreshToken)
-            .add("token_type_hint", "refresh_token").add("client_id", clientId).build()
-        execute(Request.Builder().url(endpoint).post(form).build())
-        Unit
+        return json.decodeFromString(TokenResponse.serializer(), text)
     }
 
     private suspend fun execute(request: Request): String {
         executeRaw(request).use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                val code = runCatching {
-                    val parsed = json.parseToJsonElement(body).jsonObject
-                    val error = parsed["error"]
-                    val value = (error as? JsonPrimitive)?.contentOrNull
-                        ?: (error as? JsonObject)?.get("code")?.jsonPrimitive?.contentOrNull
-                        ?: parsed["error_code"]?.jsonPrimitive?.contentOrNull
-                    safeOAuthError(value)
-                }.getOrNull()
-                throw OAuthHttpException(response.code, code)
+                throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
             }
             return body
         }
@@ -373,17 +332,6 @@ class OAuthHttpClient(
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
     private companion object {
-        // Unknown response values may be credential echoes, even when they look like identifier codes.
-        val OAUTH_ERROR_CODES = setOf(
-            "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
-            "refresh_token_invalidated", "refresh_token_reused", "invalid_client",
-            "authorization_pending", "slow_down", "access_denied", "expired_token",
-            "invalid_request", "unauthorized_client", "unsupported_grant_type", "invalid_scope",
-            "invalid_token", "insufficient_scope", "server_error", "temporarily_unavailable",
-            "unsupported_response_type", "invalid_redirect_uri", "invalid_client_metadata",
-            "invalid_software_statement", "unapproved_software_statement",
-        )
-        fun safeOAuthError(value: String?): String? = value?.takeIf { it in OAUTH_ERROR_CODES }
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
     }

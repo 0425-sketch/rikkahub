@@ -56,7 +56,7 @@ def listing(proof, proof_bytes, name, notes):
                     browser_download_url=prefix + filename)
 
     return dict(tag_name=proof["tag"], target_commitish=proof["source_commit"], draft=False, prerelease=False,
-                published_at=datetime.now(timezone.utc).isoformat(), body=notes,
+                published_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), body=notes,
                 assets=[asset("build-provenance.json", hashlib.sha256(proof_bytes).hexdigest(), len(proof_bytes)),
                         asset(name, proof["apk_sha256"], proof["apk_size"])])
 

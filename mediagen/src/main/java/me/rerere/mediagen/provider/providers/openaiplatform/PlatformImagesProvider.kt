@@ -24,6 +24,7 @@ import me.rerere.mediagen.provider.providers.long
 import me.rerere.mediagen.provider.providers.obj
 import me.rerere.mediagen.provider.providers.postJson
 import me.rerere.mediagen.provider.providers.string
+import me.rerere.mediagen.provider.providers.withCustomHeaders
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -51,6 +52,9 @@ internal class PlatformImagesProvider(
     ): Result<MediaGenerationTask> = withContext(Dispatchers.IO) {
         try {
             require(setting.apiKey.isNotBlank()) { "请先填写 OpenAI Platform API Key" }
+            require(setting.customHeaders.none { it.name.trim().equals("Authorization", ignoreCase = true) }) {
+                "请在 OpenAI Platform API Key 中设置凭据，不要在自定义请求头中覆盖 Authorization"
+            }
             val fields = fields(model, request)
             val editing = request.inputs.isNotEmpty()
             val endpoint = if (editing) "edits" else "generations"
@@ -59,9 +63,15 @@ internal class PlatformImagesProvider(
             val format = request.platformOptions?.outputFormat ?: "png"
             val count = request.count ?: 1
             val result = if (request.platformOptions?.stream == true) {
-                client.readPlatformImageStream(http.build(), editing, format, count, onPreview)
+                client.readPlatformImageStream(
+                    http.build().withCustomHeaders(setting),
+                    editing,
+                    format,
+                    count,
+                    onPreview
+                )
             } else {
-                val response = client.executeJson(http.build(), id)
+                val response = client.executeJson(http.build(), setting, id)
                 val data = response["data"] as? JsonArray ?: error("Images API 响应缺少图像 data")
                 val outputs = data.map { decodeImage(it.jsonObject, response, format) }
                 require(outputs.size == count) { "Images API 返回了 ${outputs.size}/$count 个结果" }

@@ -1,8 +1,8 @@
 package me.rerere.rikkahub.utils
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
-import me.rerere.common.android.Logging
 
 private const val TAG = "CrashHandler"
 private const val PREFS_NAME = "crash_handler"
@@ -15,7 +15,7 @@ object CrashHandler {
         val appContext = context.applicationContext
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            Logging.diagnostic(TAG, throwable) { "Uncaught exception on thread ${thread.name}" }
+            Log.e(TAG, "Uncaught exception on thread ${thread.name}", throwable)
             markCrashed(appContext, thread, throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
@@ -28,7 +28,7 @@ object CrashHandler {
 
     fun getStackTrace(context: Context): String? {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_STACKTRACE, null)?.let(Logging::sanitizeForExport)
+            .getString(KEY_STACKTRACE, null)
     }
 
     fun clearCrashed(context: Context) {
@@ -37,10 +37,10 @@ object CrashHandler {
     }
 
     private fun markCrashed(context: Context, thread: Thread, throwable: Throwable) {
-        val stackTrace = if (Logging.isRequestLoggingEnabled()) Logging.sanitizeForExport(buildString {
+        val stackTrace = buildString {
             appendLine("Thread: ${thread.name}")
-            appendLine(Logging.safeThrowable(throwable))
-        }).take(MAX_STACKTRACE_LENGTH) else "Diagnostics disabled; exception details were not recorded."
+            appendLine(throwable.stackTraceToString())
+        }.take(MAX_STACKTRACE_LENGTH)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit(commit = true) {
                 putBoolean(KEY_CRASHED, true)

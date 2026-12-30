@@ -91,7 +91,7 @@ class SafeModeActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val context = LocalContext.current
 
-                val backup = viewModel { SafeModeBackup(applicationContext, backupManager) }
+                val backup = viewModel { SafeModeBackup(application, backupManager) }
                 val export = rememberLocalBackupExport(backup::prepare, backup::exported) { backup.message = it }
                 val busy = export.busy || backup.importing || backup.staged
 

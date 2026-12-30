@@ -140,23 +140,21 @@ class ImageHistoryTest {
         assertTrue(needsImageHistory("match the previous image"))
     }
 
-    private val planCredential = OAuthCredential(
-        accessToken = "test-plan-only", protocolVersion = 1, clientId = "test-client",
-        issuer = "https://auth.openai.com", subject = "test-subject", grantedScopes = setOf("chatgpt.tokens.use.direct"),
-    )
+    private val planCredential = OAuthCredential(accessToken = "test-plan-only")
+    private val registration = me.rerere.ai.provider.ChatGPTRegistration("test-client", subject = "test-subject")
     private val vision = Model(
         modelId = "test-vision", inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
         tools = setOf(BuiltInTools.ImageGeneration),
     )
-    private val account = ProviderSetting.ChatGPT(credential = planCredential, models = listOf(vision, Model(modelId = "text-only")))
+    private val account = ProviderSetting.ChatGPT(registration = registration, credential = planCredential, models = listOf(vision, Model(modelId = "text-only")))
 
     @Test
     fun configurationOnlyOffersSignedInPlanVisionChatModels() {
         val providers = listOf(
             account, ProviderSetting.OpenAI(models = listOf(vision)),
             account.copy(credential = null), account.copy(enabled = false),
-            account.copy(credential = planCredential.copy(protocolVersion = 0)),
-            account.copy(credential = planCredential.copy(grantedScopes = emptySet())),
+            account.copy(registration = null),
+            account.copy(registration = registration.copy(planUsageGranted = false)),
         )
         assertEquals(listOf(account to vision), siwcHistoryModels(providers))
     }

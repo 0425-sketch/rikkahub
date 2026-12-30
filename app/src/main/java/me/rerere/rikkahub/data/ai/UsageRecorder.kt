@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
-import me.rerere.common.android.Logging
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -29,6 +29,7 @@ enum class UsageSource {
     PROMPT_ENHANCEMENT,
     MEMORY,
     OCR,
+    TOOL_APPROVAL,
 }
 
 /** 记录用量时附带的归属信息 */
@@ -52,6 +53,7 @@ class UsageRecorder(
         UsageRecordingProvider(provider, tag)
 
     private fun record(tag: UsageTag, providerSetting: ProviderSetting, params: TextGenerationParams, usage: TokenUsage) {
+        if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,
@@ -63,14 +65,11 @@ class UsageRecorder(
             promptTokens = usage.promptTokens,
             completionTokens = usage.completionTokens,
             cachedTokens = usage.cachedTokens,
-            promptTokensReported = usage.promptTokensReported,
-            cachedTokensReported = usage.cachedTokensReported,
-            cacheWriteTokens = usage.cacheWriteTokens,
         )
         // Room 的 suspend 写入自己会切到后台线程
         scope.launch {
             runCatching { dao.insert(record) }
-                .onFailure { Logging.diagnostic(TAG, it) { "Failed to record usage" } }
+                .onFailure { Log.w(TAG, "Failed to record usage", it) }
         }
     }
 

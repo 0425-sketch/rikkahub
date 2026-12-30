@@ -141,7 +141,7 @@ class AgentLoopTest {
         val finished = runToEnd(request(tools = tools)).finished()
 
         assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
-        assertEquals(ToolApprovalState.Pending, finished.message.tool("call-1").approvalState)
+        assertEquals(ToolApprovalState.Pending(), finished.message.tool("call-1").approvalState)
         assertEquals(ToolApprovalState.Auto, finished.message.tool("call-2").approvalState)
         assertTrue(executed.isEmpty())
         assertEquals(1, provider.requests.size)
@@ -179,6 +179,72 @@ class AgentLoopTest {
         assertEquals(listOf("write", "read"), executed)
         assertEquals(waiting.id, finished.message.id)
         assertTrue(provider.requests[1].messages.last().getTools().all { it.isExecuted })
+    }
+
+    @Test
+    fun `calls approved by the review run without waiting for the user`() = runTest {
+        val executed = mutableListOf<String>()
+        val tools = listOf(tool("shell", needsApproval = true) {
+            executed += "shell"
+            ok()
+        })
+        val message = assistant(UIMessagePart.Tool("call-1", "shell", "{}"))
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val events = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            ReviewingHooks(hooks, ApprovalReview(approved = true, reason = "safe")),
+        )
+
+        assertEquals(AgentFinishReason.Completed, events.finished().reason)
+        assertEquals(ToolApprovalState.AutoApproved("safe"), events.finished().message.tool("call-1").approvalState)
+        assertEquals(listOf("shell"), executed)
+        assertEquals(1, events.count { it is AgentEvent.ReviewingApprovals })
+    }
+
+    @Test
+    fun `calls the review does not approve still wait for the user`() = runTest {
+        var executed = false
+        val tools = listOf(tool("shell", needsApproval = true) {
+            executed = true
+            ok()
+        })
+        val message = assistant(
+            UIMessagePart.Tool("call-1", "shell", "{}"),
+            UIMessagePart.Tool("call-2", "shell", "{}"),
+        )
+
+        val finished = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            ReviewingHooks(
+                hooks,
+                ApprovalReview(approved = true, reason = "safe"),
+                ApprovalReview(approved = false, reason = "deletes files"),
+            ),
+        ).finished()
+
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-2")), finished.reason)
+        assertEquals(ToolApprovalState.AutoApproved("safe"), finished.message.tool("call-1").approvalState)
+        assertEquals(ToolApprovalState.Pending("deletes files"), finished.message.tool("call-2").approvalState)
+        assertFalse(executed)
+    }
+
+    @Test
+    fun `tools requiring user input are never reviewed`() = runTest {
+        val tools = listOf(tool("ask_user", needsApproval = true).copy(requiresUserInput = true))
+        val message = assistant(UIMessagePart.Tool("call-1", "ask_user", "{}"))
+        val reviewing = ReviewingHooks(hooks, ApprovalReview(approved = true, reason = "safe"))
+
+        val finished = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            reviewing,
+        ).finished()
+
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
+        assertTrue(reviewing.reviewed.isEmpty())
     }
 
     @Test
@@ -450,62 +516,6 @@ class AgentLoopTest {
     }
 
     @Test
-    fun `tool loop preserves per request cache accounting and explicit zero across reload`() = runTest {
-        provider.stream {
-            toolCall("call-1", "search")
-            emit(StreamChunk.Usage(TokenUsage(promptTokens = 2048, completionTokens = 10, cachedTokens = 1024, cacheWriteTokens = 64)))
-            finish()
-        }
-        provider.stream {
-            text("answer")
-            emit(StreamChunk.Usage(TokenUsage(promptTokens = 3072, completionTokens = 20, cachedTokensReported = true, cacheWriteTokens = 0)))
-            finish()
-        }
-        val completed = runToEnd(request(tools = listOf(tool("search")))).finished().message
-        val message = me.rerere.ai.util.json.decodeFromString<UIMessage>(me.rerere.ai.util.json.encodeToString(completed))
-        assertEquals(5120, message.usage!!.promptTokens)
-        assertEquals(1024, message.usage!!.cachedTokens)
-        assertTrue(message.usage!!.cachedTokensReported)
-        assertEquals(64, message.usage!!.cacheWriteTokens)
-        assertEquals(3072, message.lastUsage!!.promptTokens)
-        assertEquals(0, message.lastUsage!!.cachedTokens)
-        assertTrue(message.lastUsage!!.cachedTokensReported)
-        assertEquals(0, message.lastUsage!!.cacheWriteTokens)
-        assertEquals(2, message.stepCount)
-    }
-
-    @Test
-    fun `missing final usage never reuses the previous tool request cache result`() = runTest {
-        provider.stream {
-            toolCall("call-1", "search")
-            emit(StreamChunk.Usage(TokenUsage(promptTokens = 2048, cachedTokens = 1024)))
-            finish()
-        }
-        provider.stream { text("answer"); finish() }
-        val message = runToEnd(request(tools = listOf(tool("search")))).finished().message
-        assertEquals(1024, message.usage!!.cachedTokens)
-        assertFalse(message.usage!!.cachedTokensReported)
-        assertFalse(message.usage!!.promptTokensReported)
-        assertEquals(0, message.lastUsage!!.cachedTokens)
-        assertFalse(message.lastUsage!!.cachedTokensReported)
-        assertFalse(message.lastRequestUsage()!!.promptTokensReported)
-    }
-
-    @Test
-    fun `missing earlier step statistics keep later known cache totals partial`() = runTest {
-        provider.stream { toolCall("call-1", "search"); finish() }
-        provider.stream {
-            text("answer")
-            emit(StreamChunk.Usage(TokenUsage(promptTokens = 3072, cachedTokens = 1024)))
-            finish()
-        }
-        val message = runToEnd(request(tools = listOf(tool("search")))).finished().message
-        assertEquals(1024, message.usage!!.cachedTokens)
-        assertFalse(message.usage!!.cachedTokensReported)
-        assertTrue(message.lastUsage!!.cachedTokensReported)
-    }
-
-    @Test
     fun `stream retry starts the step over and keeps the message id`() = runTest {
         provider.stream {
             text("partial")
@@ -716,6 +726,22 @@ private class RecordingHooks(private val model: Model) : AgentHooks {
     override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
         this.newPartsFrom += newPartsFrom
         return message
+    }
+}
+
+/** 按送审顺序返回预设的审核结果，并记录送审的调用 */
+private class ReviewingHooks(
+    delegate: AgentHooks,
+    private vararg val reviews: ApprovalReview,
+) : AgentHooks by delegate {
+    val reviewed = mutableListOf<String>()
+
+    override suspend fun reviewApprovals(
+        message: UIMessage,
+        calls: List<UIMessagePart.Tool>,
+    ): Map<String, ApprovalReview> {
+        reviewed += calls.map { it.toolCallId }
+        return calls.map { it.toolCallId }.zip(reviews).toMap()
     }
 }
 

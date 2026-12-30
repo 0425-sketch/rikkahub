@@ -38,7 +38,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-internal const val APP_DATABASE_VERSION = 35
+internal const val APP_DATABASE_VERSION = 37
 
 @Database(
     entities = [
@@ -83,6 +83,8 @@ internal const val APP_DATABASE_VERSION = 35
         AutoMigration(from = 28, to = 29, spec = Migration_28_29::class),
         AutoMigration(from = 29, to = 30),
         AutoMigration(from = 31, to = 32),
+        AutoMigration(from = 33, to = 34),
+        AutoMigration(from = 35, to = 36),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)

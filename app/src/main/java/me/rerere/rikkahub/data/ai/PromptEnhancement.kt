@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -63,7 +64,18 @@ internal suspend fun enhancePrompt(
         throw PromptEnhancementReasoningUnavailable()
     }
     // A multimodal model may normally request images or use hosted search. Only request text for this draft.
-    val textModel = model.copy(tools = emptySet(), outputModalities = listOf(Modality.TEXT))
+    // Responses emits an explicit effort only for a reasoning-capable model. The saved chat model
+    // can predate the account catalog, so apply the validated choice to this request only.
+    val explicitEffort = provider is ProviderSetting.ChatGPT && level != ReasoningLevel.AUTO
+    val textModel = model.copy(
+        tools = emptySet(),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = if (explicitEffort && ModelAbility.REASONING !in model.abilities) {
+            model.abilities + ModelAbility.REASONING
+        } else {
+            model.abilities
+        },
+    )
     val result = generate(
         provider,
         listOf(UIMessage.system(prompt), UIMessage.user(draft)),

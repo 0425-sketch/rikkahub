@@ -28,6 +28,7 @@ data class OAuthCallback(
     val state: String,
     val error: String?,
     val errorDescription: String?,
+    // 授权时才注册客户端的服务器（ChatGPT）在回调里带上签发的 client_id
     val clientId: String? = null,
 )
 
@@ -145,12 +146,7 @@ class OAuthLoopbackCallbackServer(
 
     private suspend fun handleCallback(call: ApplicationCall) {
         call.response.header(HttpHeaders.CacheControl, "no-store")
-        val parameters = call.request.queryParameters
-        if (listOf("state", "code", "error", "client_id").any { (parameters.getAll(it)?.size ?: 0) > 1 }) {
-            call.respondText(invalidCallbackHtml(), ContentType.Text.Html, HttpStatusCode.BadRequest)
-            return
-        }
-        val state = parameters["state"]
+        val state = call.request.queryParameters["state"]
         val registration = state?.let(callbacks::get)
         if (state.isNullOrBlank() || registration == null) {
             call.respondText(
@@ -163,7 +159,7 @@ class OAuthLoopbackCallbackServer(
 
         val code = call.request.queryParameters["code"]
         val error = call.request.queryParameters["error"]
-        if ((code.isNullOrBlank() && error.isNullOrBlank()) || (code != null && error != null)) {
+        if (code.isNullOrBlank() && error.isNullOrBlank()) {
             call.respondText(
                 text = invalidCallbackHtml(),
                 contentType = ContentType.Text.Html,
@@ -219,9 +215,7 @@ class OAuthLoopbackCallbackServer(
 
     private suspend fun stopServerIfIdle() {
         if (callbacks.isEmpty()) {
-            // CIO drains response channels to sockets asynchronously. Let in-flight responses
-            // finish before forced cancellation so session closure cannot immediately truncate them.
-            server?.stopSuspend(gracePeriodMillis = 500, timeoutMillis = 1_000)
+            server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
             server = null
             redirectUri = null
             localizedContext = null

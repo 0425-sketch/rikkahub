@@ -20,9 +20,12 @@ import java.io.File
 /** These fixtures retain the published version and Room identity; no source DB is relabelled. */
 internal enum class ReleasedDatabase(val resource: String, val personalUsage: Boolean = false) {
     ORIGINAL_32("me.rerere.rikkahub.data.db.AppDatabase/32.json"),
-    PERSONAL_33("me.rerere.rikkahub.data.db.AppDatabase/33.json", true),
-    UPSTREAM_33("database-history/upstream-33.json"),
-    UPSTREAM_34("me.rerere.rikkahub.data.db.AppDatabase/34.json");
+    PERSONAL_33("database-history/personal-33.json", true),
+    UPSTREAM_33("me.rerere.rikkahub.data.db.AppDatabase/33.json"),
+    UPSTREAM_34("me.rerere.rikkahub.data.db.AppDatabase/34.json"),
+    PERSONAL_35("database-history/personal-35.json", true),
+    UPSTREAM_35("me.rerere.rikkahub.data.db.AppDatabase/35.json"),
+    UPSTREAM_36("me.rerere.rikkahub.data.db.AppDatabase/36.json");
 
     fun create(file: File, malformed: Boolean = false) {
         val schema = readDatabaseSchema(resource)
@@ -48,8 +51,14 @@ internal enum class ReleasedDatabase(val resource: String, val personalUsage: Bo
                 db.execSQL("UPDATE usage_record SET prompt_tokens_reported=1, cached_tokens_reported=1, cache_write_tokens=0 WHERE id=1")
                 db.execSQL("UPDATE usage_record SET cache_write_tokens=25 WHERE id=2")
             }
-            if (this == UPSTREAM_34) {
+            if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) {
                 db.execSQL("UPDATE workspaces SET storage_mounts='[{\"path\":\"/shared\",\"writable\":false}]'")
+            }
+            if (this == UPSTREAM_36) {
+                db.execSQL("UPDATE workspaces SET sandbox_id='box', sandbox_config='{}'")
+            }
+            if (this == UPSTREAM_35 || this == UPSTREAM_36) {
+                db.execSQL("UPDATE ConversationEntity SET preview='existing preview'")
             }
             if (malformed) db.execSQL("ALTER TABLE usage_record DROP COLUMN completion_tokens")
         }
@@ -74,9 +83,27 @@ internal enum class ReleasedDatabase(val resource: String, val personalUsage: Bo
             if (personalUsage) assertEquals(25, it.getInt(5)) else assertTrue(it.isNull(5))
             assertFalse(it.moveToNext())
         }
+        db.query("SELECT preview FROM ConversationEntity").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(if (this == UPSTREAM_35 || this == UPSTREAM_36) "existing preview" else "", it.getString(0))
+        }
+        db.query("SELECT sandbox_id, sandbox_config FROM workspaces").use {
+            assertTrue(it.moveToFirst())
+            if (this == UPSTREAM_36) {
+                assertEquals("box", it.getString(0))
+                assertEquals("{}", it.getString(1))
+            } else {
+                assertTrue(it.isNull(0) && it.isNull(1))
+            }
+        }
         db.query("SELECT storage_mounts FROM workspaces").use {
             assertTrue(it.moveToFirst())
-            assertEquals(if (this == UPSTREAM_34) "[{\"path\":\"/shared\",\"writable\":false}]" else "[]", it.getString(0))
+            val mounts = if (this in setOf(UPSTREAM_34, PERSONAL_35, UPSTREAM_35, UPSTREAM_36)) {
+                "[{\"path\":\"/shared\",\"writable\":false}]"
+            } else {
+                "[]"
+            }
+            assertEquals(mounts, it.getString(0))
         }
         db.query("SELECT node_index FROM message_node WHERE conversation_id='chat' ORDER BY node_index").use {
             assertEquals(listOf(0, 1, 1, 3), buildList { while (it.moveToNext()) add(it.getInt(0)) })
@@ -98,8 +125,8 @@ internal fun readDatabaseSchema(resource: String): JsonObject =
         .use { Json.parseToJsonElement(it.bufferedReader().readText()).jsonObject.getValue("database").jsonObject }
 
 internal fun assertTargetIdentity(db: SupportSQLiteDatabase) {
-    val target = readDatabaseSchema("me.rerere.rikkahub.data.db.AppDatabase/35.json")
-    assertEquals(35, db.version)
+    val target = readDatabaseSchema("me.rerere.rikkahub.data.db.AppDatabase/37.json")
+    assertEquals(37, db.version)
     db.query("SELECT identity_hash FROM room_master_table WHERE id=42").use {
         assertTrue(it.moveToFirst()); assertEquals(target.getValue("identityHash").jsonPrimitive.content, it.getString(0))
     }

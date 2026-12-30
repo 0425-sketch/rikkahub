@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
-import me.rerere.common.android.Logging
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -60,7 +60,7 @@ internal class McpOAuthDiscoveryClient(
             for (url in candidates) {
                 val metadata = runCatching { getJson<ProtectedResourceMetadata>(url) }.getOrNull()
                 if (metadata != null && metadata.authorizationServers.isNotEmpty()) {
-                    Logging.diagnostic(TAG) { "Protected resource metadata: $url -> ${metadata.authorizationServers}" }
+                    Log.i(TAG, "Protected resource metadata: $url -> ${metadata.authorizationServers}")
                     return@withContext metadata
                 }
             }
@@ -73,7 +73,7 @@ internal class McpOAuthDiscoveryClient(
             for (url in wellKnownAuthorizationServerUrls(issuer)) {
                 val metadata = runCatching { getJson<AuthorizationServerMetadata>(url) }.getOrNull()
                 if (metadata?.authorizationEndpoint != null && metadata.tokenEndpoint != null) {
-                    Logging.diagnostic(TAG) { "Authorization server metadata: $url" }
+                    Log.i(TAG, "Authorization server metadata: $url")
                     return@withContext metadata
                 }
             }

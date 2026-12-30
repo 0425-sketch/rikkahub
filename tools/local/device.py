@@ -340,19 +340,22 @@ class Device:
             time.sleep(1)
         raise RuntimeError("No complete local export")
 
-    def statistics(self):
+    def statistics(self, version_code):
         self.tap("Messages")
         self.tap("统计数据")
         self.wait("Statistics")
-        wanted = {"437", "At least 60 (partly unreported)", "At least 90 (partly unreported)", "25.0%"}
+        legacy = version_code == 210
+        # Release 1 shows coverage-adjusted cache hits. Upstream 3.5.0 divides by all inputs.
+        wanted = ({"437", "At least 60 (partly unreported)", "At least 90 (partly unreported)", "25.0%"}
+                  if legacy else {"437", "60", "90", "20.6%"})
         observed = set()
         coverage = False
         for i in range(7):
             nodes = self.nodes()
             observed.update(v for v in wanted if self.find(nodes, v))
             coverage |= any("only the 3 of 4 requests" in n.get("text", "") for n in nodes)
-            if observed == wanted and coverage:
-                self.record("usage UI totals and coverage", labels=sorted(observed), covered=3, requests=4)
+            if observed == wanted and (not legacy or coverage):
+                self.record("usage UI totals", labels=sorted(observed), denominator=360 if legacy else 437, requests=4)
                 return
             self.sh("input", "swipe", "510", "1400", "510", "820", "410")
             time.sleep(.5)
@@ -487,7 +490,7 @@ class Device:
                 require(self.package(info) == identity, "Installed package changed")
                 self.record("backup round trip preserved synthetic data")
                 if "stats" in checks:
-                    self.statistics()
+                    self.statistics(info["version_code"])
                 if "reject" in checks:
                     self.put_seed("rhqa-invalid.zip", seed(invalid=True))
                     self.launch()

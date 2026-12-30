@@ -1,74 +1,79 @@
 package me.rerere.rikkahub.data.ai.account
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.provider.ChatGPTRegistration
 import me.rerere.ai.provider.OAuthCredential
-import me.rerere.oauth.OAuthCallback
 import me.rerere.oauth.OAuthHttpClient
+import java.io.File
+import kotlin.uuid.Uuid
 
-/** OpenAI's public Sign in with ChatGPT flow for locally running open-source applications. */
+/**
+ * Sign in with ChatGPT 的协议参数，参照 https://developers.openai.com/siwc/token-sharing-open-source
+ *
+ * 首次登录用 [DYNAMIC_CLIENT_ID] 发起，用户同意后由回调带回签发给该账号的 client_id，
+ * 换 token、刷新、撤销和以后重新登录都用签发的这个。
+ */
 internal object ChatGPTAuth {
-    const val ISSUER = "https://auth.openai.com"
-    const val INITIAL_CLIENT_ID = "dynamic_agent_client"
-    const val TOKEN_ENDPOINT = "$ISSUER/api/accounts/oauth/token"
-    const val RESOURCE = "https://api.openai.com/v1"
-    const val DISCOVERY_ENDPOINT = "$ISSUER/.well-known/openid-configuration"
-    const val CALLBACK_PORT = 0
+    private const val ISSUER = "https://auth.openai.com"
+    private const val AUTHORIZATION_ENDPOINT = "$ISSUER/api/accounts/authorize"
+    private const val TOKEN_ENDPOINT = "$ISSUER/api/accounts/oauth/token"
+    private const val REVOCATION_ENDPOINT = "$ISSUER/api/accounts/oauth/revoke"
+    const val JWKS_URL = "$ISSUER/.well-known/jwks.json"
+
+    const val DYNAMIC_CLIENT_ID = "dynamic_agent_client"
+    private const val AGENT_NAME = "RikkaHub"
+    private const val RESOURCE = "https://api.openai.com/v1"
+    private const val PLAN_USAGE_SCOPE = "chatgpt.tokens.use.direct"
+    private const val SCOPE = "openid profile email offline_access resource.invoke $PLAN_USAGE_SCOPE"
+
+    // 重新登录时只允许换端口，主机和路径必须和注册时一致，不能改
+    const val CALLBACK_PORT = 1455
     const val CALLBACK_PATH = "/auth/callback"
     const val CALLBACK_HOST = "127.0.0.1"
-    const val SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
-    val TERMINAL_REFRESH_ERRORS = setOf(
-        "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
-        "refresh_token_invalidated", "refresh_token_reused",
-    )
 
+    // 设备时钟可能不准
+    private const val CLOCK_SKEW_SECONDS = 300L
+
+    /** [registration] 为 null 时注册新的客户端，否则重新登录已经注册过的账号 */
     fun authorizationRequest(
+        registration: ChatGPTRegistration?,
+        hostId: String,
         pkce: OAuthHttpClient.Pkce,
         state: String,
         nonce: String,
         redirectUri: String,
-        hostId: String,
-        registration: ChatGPTRegistration? = null,
-        previous: OAuthCredential? = null,
-        requestPlanConsent: Boolean = false,
     ) = OAuthHttpClient.AuthorizationRequest(
-        authorizationEndpoint = "$ISSUER/api/accounts/authorize",
-        clientId = registration?.clientId ?: INITIAL_CLIENT_ID,
+        authorizationEndpoint = AUTHORIZATION_ENDPOINT,
+        clientId = registration?.clientId ?: DYNAMIC_CLIENT_ID,
         redirectUri = redirectUri,
         pkce = pkce,
         state = state,
         scope = SCOPE,
         resources = listOf(RESOURCE),
         additionalParameters = buildMap {
-            put("ext_agent_host_id", hostId)
             put("nonce", nonce)
-            if (registration == null) put("agent_name_hint", "RikkaHub")
-            if (registration != null) {
-                previous?.takeIf { it.isOfficialChatGPT && it.clientId == registration.clientId }?.idToken
-                    ?.let { put("id_token_hint", it) }
+            put("ext_agent_host_id", hostId)
+            if (registration == null) {
+                put("agent_name_hint", AGENT_NAME)
+            } else {
                 registration.email?.let { put("login_hint", it) }
+                // 上次没同意使用套餐额度，不要求重新同意的话会直接沿用上次的结果
+                if (!registration.planUsageGranted) put("prompt", "consent")
             }
-            if (requestPlanConsent) put("prompt", "consent")
         },
     )
 
-    fun callbackClientId(callback: OAuthCallback, expectedState: String, registration: ChatGPTRegistration?): String {
-        require(callback.state == expectedState) { "ChatGPT authorization state did not match" }
-        if (callback.error != null) {
-            error(if (callback.error == "access_denied") "ChatGPT authorization was declined" else "ChatGPT authorization failed")
-        }
-        require(!callback.code.isNullOrBlank()) { "No authorization code returned" }
-        val issued = callback.clientId ?: registration?.clientId
-        require(!issued.isNullOrBlank() && issued != INITIAL_CLIENT_ID && issued.matches(Regex("[A-Za-z0-9_-]{1,200}"))) {
-            "ChatGPT registration did not return an issued client ID"
-        }
-        require(registration == null || issued == registration.clientId) { "ChatGPT registration changed during authorization" }
-        return issued
-    }
-
-    fun codeRequest(clientId: String, code: String, verifier: String, redirectUri: String) =
+    fun codeRequest(clientId: String, code: String, codeVerifier: String, redirectUri: String) =
         OAuthHttpClient.AuthorizationCodeTokenRequest(
-            tokenEndpoint = TOKEN_ENDPOINT, clientId = clientId, code = code,
-            codeVerifier = verifier, redirectUri = redirectUri, resources = listOf(RESOURCE),
+            tokenEndpoint = TOKEN_ENDPOINT,
+            clientId = clientId,
+            code = code,
+            codeVerifier = codeVerifier,
+            redirectUri = redirectUri,
+            resources = listOf(RESOURCE),
         )
 
     fun refreshRequest(clientId: String, refreshToken: String) = OAuthHttpClient.RefreshTokenRequest(
@@ -78,68 +83,70 @@ internal object ChatGPTAuth {
         resources = listOf(RESOURCE),
     )
 
-    /** Only verified identity reaches this function. Never derive authorization from an access-token payload. */
+    fun revokeRequest(clientId: String, refreshToken: String) = OAuthHttpClient.RevokeTokenRequest(
+        revocationEndpoint = REVOCATION_ENDPOINT,
+        clientId = clientId,
+        token = refreshToken,
+        tokenTypeHint = "refresh_token",
+    )
+
+    /** 用户可以只同意登录、不同意使用套餐额度，以实际授予的权限为准 */
+    fun isPlanUsageGranted(token: OAuthHttpClient.TokenResponse): Boolean {
+        val scope = token.scope ?: decodeJwtPayload(token.accessToken)?.claimString("scope")
+        return scope.orEmpty().split(' ').contains(PLAN_USAGE_SCOPE)
+    }
+
+    /** 校验 ID token 的签名、签发方、受众、有效期和 [nonce]，返回里面的声明，不通过时抛出异常 */
+    fun verifyIdToken(
+        idToken: String,
+        jwks: JsonObject,
+        clientId: String,
+        nonce: String,
+        now: Long = System.currentTimeMillis(),
+    ): JsonObject {
+        require(verifyJwtSignature(idToken, jwks)) { "Invalid ID token signature" }
+        val claims = requireNotNull(decodeJwtPayload(idToken)) { "Malformed ID token" }
+        val audiences = when (val aud = claims["aud"]) {
+            is JsonArray -> aud.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            is JsonPrimitive -> listOfNotNull(aud.contentOrNull)
+            else -> emptyList()
+        }
+        require(claims.claimString("iss") == ISSUER) { "Unexpected ID token issuer" }
+        require(clientId in audiences) { "Unexpected ID token audience" }
+        require(claims.claimString("nonce") == nonce) { "Unexpected ID token nonce" }
+        val expiresAt = requireNotNull(claims.claimLong("exp")) { "ID token has no expiration" }
+        require(now / 1000 < expiresAt + CLOCK_SKEW_SECONDS) { "ID token has expired, check the device clock" }
+        return claims
+    }
+
+    /** 把令牌响应转成凭据，刷新响应不带新的 refresh_token 时沿用 [previousRefreshToken] */
     fun toCredential(
         token: OAuthHttpClient.TokenResponse,
-        clientId: String,
-        identity: ChatGPTVerifiedIdentity,
-        previous: OAuthCredential? = null,
+        registration: ChatGPTRegistration,
+        previousRefreshToken: String? = null,
         now: Long = System.currentTimeMillis(),
-        nonce: String? = previous?.idTokenNonce,
-    ): OAuthCredential {
-        require(token.accessToken.isNotBlank() && token.tokenType.equals("Bearer", ignoreCase = true)) {
-            "ChatGPT returned an unsupported token response"
+    ) = OAuthCredential(
+        accessToken = token.accessToken,
+        refreshToken = token.refreshToken ?: previousRefreshToken,
+        expiresAt = token.expiresAtMillis(decodeJwtPayload(token.accessToken), now),
+        accountId = registration.subject,
+        email = registration.email,
+    )
+
+    /**
+     * 这台设备的 `ext_agent_host_id`，首次使用时生成并保存在 [file]。
+     *
+     * 每台设备必须不同，所以不放进会被备份和同步的设置里。
+     */
+    @Synchronized
+    fun loadHostId(file: File): String {
+        if (file.exists()) {
+            file.readText().trim().takeIf { it.startsWith(HOST_ID_PREFIX) }?.let { return it }
         }
-        val expiresIn = token.expiresIn
-        require(expiresIn != null && expiresIn > 0 && expiresIn <= 31_536_000L) {
-            "ChatGPT token response has no valid expiry"
-        }
-        require(previous == null || (previous.isOfficialChatGPT && previous.clientId == clientId &&
-            previous.issuer == identity.issuer && previous.subject == identity.subject)) { "ChatGPT identity changed" }
-        val scopes = token.scope?.split(Regex("\\s+"))?.filter(String::isNotBlank)?.toSet()
-            ?: previous?.grantedScopes.orEmpty()
-        return OAuthCredential(
-            accessToken = token.accessToken,
-            refreshToken = token.refreshToken ?: previous?.refreshToken,
-            expiresAt = now + expiresIn * 1000,
-            accountId = identity.accountId,
-            email = identity.email,
-            plan = identity.plan,
-            protocolVersion = 1,
-            clientId = clientId,
-            issuer = identity.issuer,
-            subject = identity.subject,
-            idToken = token.idToken ?: previous?.idToken,
-            idTokenNonce = nonce,
-            grantedScopes = scopes,
-            tokenType = token.tokenType,
-            savedAt = now,
-        )
+        val hostId = HOST_ID_PREFIX + Uuid.random()
+        file.writeText(hostId)
+        return hostId
     }
 
-    fun registration(credential: OAuthCredential): ChatGPTRegistration {
-        require(credential.isOfficialChatGPT)
-        return ChatGPTRegistration(credential.clientId!!, credential.issuer!!, credential.subject, credential.email)
-    }
-
-    fun planDisplayName(plan: String): String = when (plan.lowercase()) {
-        "free" -> "Free"
-        "go" -> "Go"
-        "plus" -> "Plus"
-        "pro" -> "Pro (More)"
-        "prolite" -> "Pro"
-        "promax" -> "Pro (Max)"
-        "team" -> "Team"
-        "self_serve_business_prolite" -> "Self Serve Business ProLite"
-        "self_serve_business_usage_based" -> "Self Serve Business Usage Based"
-        "business" -> "Business"
-        "ent26", "enterprise", "hc" -> "Enterprise"
-        "enterprise_cbp_automation" -> "Enterprise (Automation)"
-        "enterprise_cbp_usage_based" -> "Enterprise CBP Usage Based"
-        "edu", "education" -> "Edu"
-        "edu_plus" -> "Edu Plus"
-        "edu_pro" -> "Edu Pro"
-        else -> plan.split('_').filter { it.isNotEmpty() }
-            .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
-    }
+    private const val HOST_ID_PREFIX = "urn:uuid:"
 }

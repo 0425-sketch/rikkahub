@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Icon
@@ -20,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,21 +33,16 @@ import androidx.compose.ui.unit.dp
 import me.rerere.ui.toast.ToastType
 import me.rerere.ai.provider.ClaudePromptCacheTtl
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.ChatGPTRegistration
 import me.rerere.ai.provider.ProviderQuota
+import me.rerere.ai.provider.UsageWindow
 import me.rerere.ai.provider.supportsQuota
-import me.rerere.ai.provider.providers.chatgpt.ChatGPTCacheDiagnostics
-import me.rerere.ai.provider.providers.chatgpt.CacheDiagnosticMode
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import androidx.compose.material3.RadioButton
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.account.AccountLoginStatus
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
-import me.rerere.rikkahub.data.export.ExportData
-import me.rerere.rikkahub.data.export.ExportSerializer
+import me.rerere.rikkahub.data.datastore.chatGPTAccountsFor
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
@@ -70,8 +62,8 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.hooks.rememberExporter
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.json.Json
@@ -81,6 +73,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.toMessageTimeString
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -128,16 +121,14 @@ fun ProviderConfigure(
             is ProviderSetting.ChatGPT -> ProviderConfigureAccount(
                 provider = provider,
                 onEdit = onEdit,
-                serviceName = "ChatGPT",
-                plan = null,
-                disclaimer = stringResource(R.string.setting_provider_page_chatgpt_official_disclaimer),
+                signInLabel = stringResource(R.string.setting_provider_page_continue_with_chatgpt),
+                disclaimer = stringResource(R.string.setting_provider_page_chatgpt_disclaimer),
             )
 
             is ProviderSetting.Grok -> ProviderConfigureAccount(
                 provider = provider,
                 onEdit = onEdit,
-                serviceName = "Grok",
-                plan = null,
+                signInLabel = stringResource(R.string.setting_provider_page_sign_in_with, "Grok"),
                 disclaimer = stringResource(R.string.setting_provider_page_grok_disclaimer),
             )
         }
@@ -369,13 +360,15 @@ private fun ProviderConfigureOpenAI(
     }
 }
 
+// 套餐用量、应用的用量上限和断开连接都在这里管理
+private const val CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage"
+
 // 账号类提供商：登录状态、用量和说明
 @Composable
 private fun ProviderConfigureAccount(
     provider: ProviderSetting.Account,
     onEdit: (provider: ProviderSetting) -> Unit,
-    serviceName: String,
-    plan: String?,
+    signInLabel: String,
     disclaimer: String,
 ) {
     val context = LocalContext.current
@@ -384,6 +377,11 @@ private fun ProviderConfigureAccount(
     val loginStatus by accountManager.loginStatus.collectAsStateWithLifecycle()
     val status = loginStatus[provider.id]
     val credential = provider.credential
+    // 以前登录过的 ChatGPT 账号，可以直接登录回去
+    val settings = LocalSettings.current
+    val savedAccounts = (provider as? ProviderSetting.ChatGPT)?.let { settings.chatGPTAccountsFor(it) }.orEmpty()
+    val toaster = LocalToaster.current
+    val sessionNotRevokedWarning = stringResource(R.string.setting_provider_page_chatgpt_session_not_revoked)
 
     CardGroup {
         nameItem(provider, onEdit)
@@ -393,11 +391,16 @@ private fun ProviderConfigureAccount(
         if (credential != null) {
             item(
                 leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
-                supportingContent = plan?.let { { Text(it) } },
                 headlineContent = { Text(credential.email ?: stringResource(R.string.setting_provider_page_signed_in)) },
             )
             item(
-                onClick = { scope.launch { accountManager.logout(provider.id) } },
+                onClick = {
+                    scope.launch {
+                        if (!accountManager.logout(provider.id)) {
+                            toaster.show(sessionNotRevokedWarning, type = ToastType.Warning)
+                        }
+                    }
+                },
                 leadingContent = {
                     CardGroupIcon(
                         icon = HugeIcons.Logout03,
@@ -407,8 +410,7 @@ private fun ProviderConfigureAccount(
                 },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_sign_out)) },
             )
-        }
-        if (status is AccountLoginStatus.DeviceCode) {
+        } else if (status is AccountLoginStatus.DeviceCode) {
             item(
                 onClick = { CustomTabsOAuthAuthorizationLauncher.launch(context, status.verificationUrl) },
                 leadingContent = { ContainedLoadingIndicator(modifier = Modifier.size(40.dp)) },
@@ -434,42 +436,52 @@ private fun ProviderConfigureAccount(
                 supportingContent = { Text(stringResource(R.string.setting_provider_page_waiting_authorization_desc)) },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_waiting_authorization)) },
             )
-        } else if (credential == null || provider is ProviderSetting.ChatGPT) {
+        } else {
+            val lastAccount = savedAccounts.firstOrNull()
             item(
-                onClick = {
-                    accountManager.startLogin(
-                        provider.id,
-                        context,
-                        requestPlanConsent = provider is ProviderSetting.ChatGPT &&
-                            credential?.isOfficialChatGPT == true && credential.pendingRefresh == null &&
-                            !credential.hasChatGPTPlanAccess,
-                    )
-                },
+                onClick = { accountManager.startLogin(provider.id, context, lastAccount) },
                 leadingContent = { CardGroupIcon(HugeIcons.Login03) },
-                supportingContent = (status as? AccountLoginStatus.Failed)?.let { failed ->
-                    { Text(failed.message, color = MaterialTheme.colorScheme.error) }
+                supportingContent = when (status) {
+                    is AccountLoginStatus.Failed -> {
+                        { Text(status.message, color = MaterialTheme.colorScheme.error) }
+                    }
+
+                    else -> lastAccount?.let { { Text(it.label(savedAccounts)) } }
                 },
                 trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                headlineContent = {
-                    Text(
-                        when {
-                            provider !is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_sign_in_with, serviceName)
-                            credential?.isOfficialChatGPT == true && credential.pendingRefresh == null &&
-                                !credential.hasChatGPTPlanAccess ->
-                                stringResource(R.string.setting_provider_page_chatgpt_enable_plan)
-                            credential != null -> stringResource(R.string.setting_provider_page_chatgpt_reauthorize)
-                            else -> stringResource(R.string.setting_provider_page_chatgpt_continue)
-                        }
-                    )
-                },
+                headlineContent = { Text(signInLabel) },
             )
+            savedAccounts.drop(1).forEach { account ->
+                item(
+                    onClick = { accountManager.startLogin(provider.id, context, account) },
+                    leadingContent = { CardGroupIcon(HugeIcons.Login03) },
+                    supportingContent = { Text(account.label(savedAccounts)) },
+                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    headlineContent = { Text(signInLabel) },
+                )
+            }
+            if (lastAccount != null) {
+                item(
+                    onClick = { accountManager.startLogin(provider.id, context) },
+                    leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
+                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_other_account)) },
+                )
+            }
         }
     }
 
-    if (provider is ProviderSetting.ChatGPT) {
-        ChatGPTPlanStatus(provider)
-    } else if (provider.supportsQuota) {
+    if (provider.supportsQuota) {
         AccountUsage(provider)
+    } else if (provider is ProviderSetting.ChatGPT && credential != null) {
+        CardGroup(title = { Text(stringResource(R.string.setting_provider_page_usage)) }) {
+            item(
+                onClick = { context.openUrl(CHATGPT_USAGE_URL) },
+                leadingContent = { CardGroupIcon(HugeIcons.DashboardSpeed02) },
+                trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_manage_usage)) },
+            )
+        }
     }
 
     Text(
@@ -480,124 +492,10 @@ private fun ProviderConfigureAccount(
     )
 }
 
-@Composable
-private fun ChatGPTPlanStatus(provider: ProviderSetting.ChatGPT) {
-    val context = LocalContext.current
-    val settingsStore = koinInject<SettingsStore>()
-    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var showDiagnosticModes by remember { mutableStateOf(false) }
-    val credential = provider.credential
-    val cacheDiagnosticExporter = rememberExporter(provider, ChatGPTCacheDiagnosticExportSerializer)
-    var showWelcome by remember(provider.id) { mutableStateOf(false) }
-    LaunchedEffect(credential?.clientId, credential?.hasChatGPTPlanAccess) {
-        if (credential?.hasChatGPTPlanAccess == true) {
-            val preferences = context.getSharedPreferences("chatgpt_plan_ui", android.content.Context.MODE_PRIVATE)
-            val key = "welcomed_${credential.clientId}"
-            if (!preferences.getBoolean(key, false)) {
-                preferences.edit().putBoolean(key, true).apply()
-                showWelcome = true
-            }
-        }
-    }
-    if (showWelcome) {
-        AlertDialog(
-            onDismissRequest = { showWelcome = false },
-            title = { Text(stringResource(R.string.setting_provider_page_chatgpt_plan_enabled)) },
-            text = { Text(stringResource(R.string.setting_provider_page_chatgpt_usage_hint)) },
-            confirmButton = {
-                TextButton(onClick = { showWelcome = false }) { Text(stringResource(R.string.confirm)) }
-            },
-        )
-    }
-    val status = when {
-        credential == null -> R.string.setting_provider_page_chatgpt_signed_out
-        !credential.isOfficialChatGPT -> R.string.setting_provider_page_chatgpt_migration
-        credential.pendingRefresh != null -> R.string.setting_provider_page_chatgpt_pending_validation
-        !credential.hasChatGPTPlanAccess -> R.string.setting_provider_page_chatgpt_plan_disabled
-        else -> R.string.setting_provider_page_chatgpt_plan_enabled
-    }
-    CardGroup(title = { Text(stringResource(R.string.setting_provider_page_chatgpt_plan)) }) {
-        item(
-            leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
-            headlineContent = { Text(stringResource(status)) },
-            supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_account_hint)) },
-        )
-        item(
-            leadingContent = { CardGroupIcon(HugeIcons.DashboardSpeed02) },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_quota_unavailable_title)) },
-            supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_quota_unavailable_desc)) },
-        )
-        item(
-            onClick = {
-                CustomTabsOAuthAuthorizationLauncher.launch(context, "https://chatgpt.com/settings/usage")
-            },
-            leadingContent = { CardGroupIcon(HugeIcons.DashboardSpeed02) },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_manage_usage)) },
-            supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_usage_hint)) },
-            trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-        )
-        item(
-            onClick = { showDiagnosticModes = true },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_cache_diagnostic_mode)) },
-            supportingContent = {
-                Text(stringResource(cacheDiagnosticModeLabel(settings.cacheDiagnosticMode)))
-            },
-            trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-        )
-        item(
-            onClick = { cacheDiagnosticExporter.exportToFile() },
-            leadingContent = { CardGroupIcon(HugeIcons.DashboardSpeed02) },
-            headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_cache_diagnostics_export)) },
-            supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_cache_diagnostics_desc)) },
-            trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-        )
-    }
-    if (showDiagnosticModes) {
-        AlertDialog(
-            onDismissRequest = { showDiagnosticModes = false },
-            title = { Text(stringResource(R.string.setting_provider_page_cache_diagnostic_mode)) },
-            text = {
-                CardGroup(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    CacheDiagnosticMode.entries.forEach { mode ->
-                        item(
-                            onClick = {
-                                scope.launch { settingsStore.update { it.copy(cacheDiagnosticMode = mode) } }
-                                showDiagnosticModes = false
-                            },
-                            headlineContent = { Text(stringResource(cacheDiagnosticModeLabel(mode))) },
-                            supportingContent = {
-                                Text(stringResource(when (mode) {
-                                    CacheDiagnosticMode.OFF -> R.string.cache_diagnostic_off_desc
-                                    CacheDiagnosticMode.LIGHT -> R.string.cache_diagnostic_light_desc
-                                    CacheDiagnosticMode.FULL -> R.string.cache_diagnostic_full_desc
-                                }))
-                            },
-                            leadingContent = {
-                                RadioButton(selected = settings.cacheDiagnosticMode == mode, onClick = null)
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDiagnosticModes = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
-}
-
-private fun cacheDiagnosticModeLabel(mode: CacheDiagnosticMode): Int = when (mode) {
-    CacheDiagnosticMode.OFF -> R.string.diagnostics_off
-    CacheDiagnosticMode.LIGHT -> R.string.cache_diagnostic_light
-    CacheDiagnosticMode.FULL -> R.string.cache_diagnostic_full
-}
-
-private object ChatGPTCacheDiagnosticExportSerializer : ExportSerializer<ProviderSetting.ChatGPT> {
-    override val type = "chatgpt-cache-diagnostics"
-    override fun export(data: ProviderSetting.ChatGPT) = ExportData(type = type, data = ChatGPTCacheDiagnostics.export(data))
-    override fun import(context: android.content.Context, uri: android.net.Uri): Result<ProviderSetting.ChatGPT> =
-        Result.failure(UnsupportedOperationException("Diagnostics are export-only"))
+// 同一个邮箱在不同工作区下是不同的注册，邮箱重复时带上 client_id 的末尾几位区分
+private fun ChatGPTRegistration.label(accounts: List<ChatGPTRegistration>): String {
+    val email = email ?: return clientId
+    return if (accounts.count { it.email == email } > 1) "$email (${clientId.takeLast(6)})" else email
 }
 
 // 订阅用量：每个窗口一条进度和重置时间

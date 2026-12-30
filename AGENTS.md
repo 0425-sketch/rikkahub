@@ -14,22 +14,21 @@
 
 ## 新会话接手
 
-1. 先读[主交接记录](docs/chatgpt-oauth-progress.md)顶部、[本地维护手册](docs/local-maintenance.md)和[个人发布约定](docs/personal-release.md)。接续本机任务时，从 `%USERPROFILE%\AppData\Local\RikkaHubSetup\handover-*\` 查阅最新的 `RESUME.md` 和验收报告。历史任务、计划和授权只用于了解背景。
+1. 先读[主交接记录](docs/release-2.md)顶部、[本地维护手册](docs/local-maintenance.md)和[个人发布约定](docs/personal-release.md)。接续本机任务时，从 `%USERPROFILE%\AppData\Local\RikkaHubSetup\handover-*\` 查阅最新的 `RESUME.md` 和验收报告。历史任务、计划和授权只用于了解背景。
 2. 用 `git --no-optional-locks status --short --branch --untracked-files=all`、`git rev-parse HEAD`、`git diff --stat`、`git diff --cached --stat` 和 `git worktree list` 核对现场，包括未跟踪文件。确认远端读写目标、跟踪关系和实际默认分支。新开发以个人仓库默认分支的最新提交为起点。有未提交工作、分叉或远端变化时先比较并保留现场，禁止直接重置或覆盖。
 3. 进入子目录先读适用的 `AGENTS.md`。若 Windows 上 `web-ui/AGENTS.md` 仅含链接目标，继续读 [web-ui/CLAUDE.md](web-ui/CLAUDE.md)。隔离副本的远端可能指向本机，勿从副本推送。若本地手册或 `tools/local/` 缺失，先核对 Windows 主仓及本机交接记录。
 4. 额外权限按全局 `AGENTS.md` 用简体中文事先说明范围与风险并申请。重启、账号登录和设备操作前先告知用户。不得在对话、日志或提交中暴露凭据、授权码、私钥、真实聊天或个人备份。测试使用合成数据，设备操作只指定本项目的隔离模拟器，避免触及日用手机。
 
 ## 区分上游实现与个人改动
 
-- **继承的基础**包括 Android 客户端、模型接入、会话、媒体、工作区和嵌入式 Web。以[上游 3.3.0](https://github.com/rikkahub/rikkahub/tree/eb33917e483aae1427db9cb10232642a640d2986)和个人提交 `44063132` 对比，`document`、`material3`、`speech`、`terminal`、`workspace`、`web` 和 `web-ui` 目录当时与上游一致。
-- **双方都改过的模块**要按功能追溯。`app`、`ai`、`oauth`、`mediagen` 在上游已有，个人版定制了 ChatGPT 登录与会话、用量与缓存诊断、提示词增强、生图、迁移和备份。`common` 的凭据脱敏、`search` 的 Bing 搜索处理和 `ui` 的图片标注层也有个人改动。
+- Release 2 直接从[上游 3.5.0 正式标签](https://github.com/rikkahub/rikkahub/tree/94a1c7f2e6b99ed03b3127b3f95956f9409e10ba)开始。登录、注册、刷新、撤销、会话请求和工具路由跟随上游。模型目录只额外保存增强界面要用的思考档位。
+- 个人功能为 [OpenAI Platform 图像](mediagen/README.md)和[提示词增强](docs/prompt-enhancement.md)。保留个人安装与更新、数据迁移、恢复和凭据脱敏。Release 1 历史在原分支提交 `859ac94e`，旧版诊断、搜索和登录实现仅用于追溯。
 - **个人版新增的交付流程**包括固定签名恢复、自用版本管理和应用内更新。工作流配套脚本有 `tools/personal-release.py`、`tools/chatgpt-signing.py`、`tools/release_delivery.py` 和 `tools/verify-release-runtime.py`。`tools/local/` 服务于本地维护。
 - **已移除的集成**包括 Google Services 构建插件、Firebase Analytics 和 Crashlytics。不要按旧指南补回插件、依赖或 `google-services.json`。`ai` 中的 Google/Gemini 模型接入是独立功能，应保留。
-- README 中沿用的上游下载、赞助和分发说明、`.agents/skills/publish-release` 及通用打包任务不适用于个人发布。`artifacts/3.2.0/` 的旧包、`docs/custom-3.2.0-*.md`、`docs/*-request.txt` 和旧 QA 分支只供追溯。遇到冲突，按本轮用户要求核对实际源码、工作流和交付证据。
 
 ### 整合上游
 
-收到整合任务后，核实目标正式标签及完整提交，并从合并历史确认上次整合的上游提交。例如，[3.3.0 整合记录](docs/custom-3.3.0-upgrade.md)中的上游标签 `3.3.0` 对应 `eb33917e`，个人合并提交为 `895ff323`。这些是历史示例。每次重新核实基线，不自动跟进上游分支头。
+收到整合任务后，核实目标正式标签及完整提交，并从合并历史确认上次整合的上游提交。Release 2 的上游起点为 `94a1c7f2`。每次重新核实基线，不自动跟进上游分支头。
 
 1. 以上次整合的上游提交为共同基线。用 `git diff <基线> HEAD -- <路径>` 查个人改动，用 `git diff <基线> <目标> -- <路径>` 查上游变化。结合 `git log -- <路径>` 追溯意图，另查暂存、未暂存和新增文件。
 2. 按功能逐项合并。即使 Git 自动合并成功，也要检查行为是否改变。重点复核本指南、签名与版本、更新来源、依赖、会话、迁移、备份和下列个人功能。保留用户已选的设置，避免新默认值覆盖。不要整份覆盖双方都改过的文件或恢复已移除的服务。
@@ -43,19 +42,19 @@
 
 - 新会话从助手取得默认值。首次保存后，[ConversationConfig](app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt) 中的模型、推理、搜索、MCP、工作区和技能等设置只随当前会话变更。通过 `Settings.getAssistantOf(conversation)` 和 `Settings.getChatModelOf(conversation)` 读取。
 - 加载后以 `ConversationSession` 的内存状态为准。通过 `ChatService` 对最新状态执行 `session.update { latest -> … }` 和 `flush()`，删除也走同一服务。勿将旧快照整份写回，以免覆盖流式内容或让已删会话重新出现。
-- `MessageNode` 用 `selectIndex` 选择 `UIMessage` 分支。修改[生成流程](docs/references/chat-generation-pipeline.md)时核对请求前的 `InputMessageTransformer`、流式合并及 `OutputMessageTransformer` 的 `visualTransform()` 与 `onGenerationFinish()`。保留多轮工具调用、推理回传和会话隔离。用量统计要区分缺失值与明确上报的零，单独核对缓存读写。
-- 维护 Sign in with ChatGPT（SIWC）的动态注册、身份校验、续期、撤销和会话关联。诊断日志须脱敏，脱敏处理不能改动实际请求。不得用上游旧登录流程替换现有实现。
+- `MessageNode` 用 `selectIndex` 选择 `UIMessage` 分支。修改[生成流程](docs/references/chat-generation-pipeline.md)时核对请求前的 `InputMessageTransformer`、流式合并及 `OutputMessageTransformer` 的 `visualTransform()` 与 `onGenerationFinish()`。保留多轮工具调用、推理回传和会话隔离。升级时保留旧记录中区分缺报和明确零值的字段。新请求按上游统计。
+- 维护 Sign in with ChatGPT（SIWC）的动态注册、身份校验、续期、撤销和会话关联。诊断日志须脱敏，脱敏处理不能改动实际请求。不得重新引入 Release 1 登录实现。
 - 分清 OpenAI Platform 生图与 `SiwcImageHistory.kt` 处理历史图片时各自使用的账号和模型。保留[聊天与生图提示词增强](docs/prompt-enhancement.md)各自的规则、思考设置和撤销行为，增强后由用户决定是否发送或生成。
 
 ### 数据与备份
 
-- 个人版和上游曾使用相同的 Room 版本号 33，却有不同的表结构。保留[按实际列将 33/34 迁移到 35](app/src/main/java/me/rerere/rikkahub/data/db/migrations/Migration_33_35.kt)的兼容逻辑，不可仅凭版本号判断结构。
-- 修改 Room、DataStore 或备份时，验证原地升级、普通及安全模式备份、`PendingRestore` 恢复旧备份和失败回滚。覆盖更新应保留登录状态与 `noBackupFilesDir/chatgpt-host-id`，导出的备份须排除 ChatGPT 凭据。不得用清数据或卸载重装解决迁移问题。
+- 上游和个人版的 Room 33、35 结构不同。[按实际列迁移至 37](app/src/main/java/me/rerere/rikkahub/data/db/migrations/PersonalMigrations.kt)，保留两套历史样本及上游导出结构。
+- 修改 Room、DataStore 或备份时，验证原地升级、普通及安全模式备份、`PendingRestore` 恢复旧备份和失败回滚。覆盖更新保留原安装标识，新 SIWC 使用 `noBackupFilesDir/chatgpt_agent_host_id`，可重新登录，导出的备份须排除 ChatGPT 凭据。不得用清数据或卸载重装解决迁移问题。
 
 ### 界面、终端与 Web
 
 - 界面沿用 [MaterialExpressiveTheme](app/src/main/java/me/rerere/rikkahub/ui/theme/Theme.kt) 和 Material 3 Expressive 的形状、强调字体与动效。设置页优先使用分段 [CardGroup](app/src/main/java/me/rerere/rikkahub/ui/components/ui/CardGroup.kt) 和整行点击。复用所属模块 `values*/strings.xml` 与 `stringResource`，新键沿用页面前缀。按需使用 `tools/i18n`（Bun），不主动扩展为全语言翻译。
-- `workspace` 隔离文件和命令执行。[terminal](terminal/README.md) 保持 `com.termux.terminal` 与 `terminal-view` 的二进制兼容。`TerminalSession` 通过 `TerminalTransport` 接入本地 PRoot 的 `LocalPtyTransport` 或 SSH 的 `SshTerminalTransport`。
+- `workspace` 隔离文件和命令执行。[terminal](terminal/README.md) 保持 `com.termux.terminal` 与 `terminal-view` 的二进制兼容。`TerminalSession` 通过 `TerminalTransport` 接入本地 PRoot 的 `LocalPtyTransport` 或 SSH 的 `RemoteTerminalTransport`。
 - React 前端在 `web-ui/`，Ktor 服务在 `web/`。`web/src/main/resources/static` 由前端构建重新生成，勿直接编辑。使用锁文件和 `web-check`，注意 `pnpm run lint` 会自动改文件。
 
 ## 本地验证

@@ -48,8 +48,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import kotlin.uuid.Uuid
-import kotlinx.coroutines.Job
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -75,8 +73,9 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.boundWorkspaces
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.data.model.lastContextReply
+import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -109,7 +108,7 @@ internal fun FilesPicker(
     chatModel: Model?,
     state: ChatInputState,
     mcpManager: McpManager,
-    onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Job,
+    onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
@@ -315,12 +314,6 @@ internal fun FilesPicker(
 
                     // Compress History Button
                     if (showCompress) {
-                        val reply = remember(conversation.messageNodes) { conversation.lastContextReply() }
-                        val contextTokens = reply?.contextTokens()
-                        val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
-                        val hint = if (settings.enableAutoCompress && chatModel != null && reply != null) {
-                            autoCompressionHint(contextLength, contextTokens)
-                        } else null
                         SegmentedListItem(
                             onClick = { onShowCompressDialogChange(true) },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
@@ -331,6 +324,10 @@ internal fun FilesPicker(
                                 )
                             },
                             trailingContent = {
+                                val contextTokens = remember(conversation.messageNodes) {
+                                    conversation.lastContextTokens()
+                                }
+                                val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -356,7 +353,6 @@ internal fun FilesPicker(
                                     }
                                 }
                             },
-                            supportingContent = hint?.let { label -> { Text(stringResource(label)) } },
                         ) {
                             Text(stringResource(R.string.chat_page_compress_context))
                         }
@@ -387,15 +383,6 @@ internal fun FilesPicker(
     }
 }
 
-/** The same two inputs used by ChatService to compare the most recent request to the threshold. */
-@StringRes
-internal fun autoCompressionHint(contextLength: Int?, contextTokens: Int?): Int? = when {
-    contextLength == null && contextTokens == null -> R.string.chat_page_compress_missing_window_and_usage
-    contextLength == null -> R.string.chat_page_compress_missing_window
-    contextTokens == null -> R.string.chat_page_compress_missing_usage
-    else -> null
-}
-
 @Composable
 private fun WorkspacePickerListItem(
     assistant: Assistant,
@@ -407,9 +394,11 @@ private fun WorkspacePickerListItem(
     onNavigateToManage: () -> Unit,
 ) {
     var showSheet by remember { mutableStateOf(false) }
-    val boundWorkspace = remember(workspaces, assistant.workspaceId) {
-        workspaces.find { it.id == assistant.workspaceId?.toString() }
+    val boundWorkspaces = remember(workspaces, assistant.workspaceId, assistant.extraWorkspaceIds) {
+        assistant.boundWorkspaces(workspaces)
     }
+    // 详情和终端入口对应主工作区
+    val boundWorkspace = boundWorkspaces.firstOrNull()
 
     SegmentedListItem(
         onClick = { showSheet = true },
@@ -422,7 +411,8 @@ private fun WorkspacePickerListItem(
         },
         supportingContent = {
             Text(
-                text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                text = boundWorkspaces.joinToString { it.name }
+                    .ifEmpty { stringResource(R.string.assistant_page_workspace_unbound) },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -457,14 +447,7 @@ private fun WorkspacePickerListItem(
         WorkspaceSelectSheet(
             assistant = assistant,
             workspaces = workspaces,
-            onSelect = { workspaceId ->
-                val newId = workspaceId?.let { Uuid.parse(it) }
-                if (newId != assistant.workspaceId) {
-                    // 会话的工作目录随工作区一并重置
-                    onUpdateAssistant(assistant.copy(workspaceId = newId))
-                }
-                showSheet = false
-            },
+            onUpdateAssistant = onUpdateAssistant,
             onManage = {
                 showSheet = false
                 onNavigateToManage()

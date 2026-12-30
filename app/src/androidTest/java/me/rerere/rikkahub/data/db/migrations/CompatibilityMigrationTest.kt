@@ -16,7 +16,7 @@ class CompatibilityMigrationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun allReleasedSchemasUpgradeThroughTheProductionFactory() {
-        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "migration-35-").toFile()
+        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "migration-37-").toFile()
         try {
             HistoricalDatabaseFixture.entries.forEach { fixture ->
                 val file = File(directory, fixture.name)
@@ -35,11 +35,11 @@ class CompatibilityMigrationTest {
     }
 
     @Test fun newInstallUsesTheSameTargetSchema() {
-        val file = File(context.cacheDir, "fresh-35-${System.nanoTime()}")
+        val file = File(context.cacheDir, "fresh-37-${System.nanoTime()}")
         try {
             withRoom(file) { room ->
                 val db = room.openHelper.writableDatabase
-                assertEquals(35, db.version)
+                assertEquals(37, db.version)
                 db.query("SELECT prompt_tokens_reported, cached_tokens_reported, cache_write_tokens FROM usage_record").close()
                 db.query("SELECT storage_mounts FROM workspaces").close()
                 db.query("SELECT name FROM sqlite_master WHERE name = 'index_message_node_conversation_id_node_index'").use {

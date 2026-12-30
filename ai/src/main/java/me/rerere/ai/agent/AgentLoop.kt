@@ -7,7 +7,6 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
-import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunkHandler
@@ -68,22 +67,37 @@ internal class AgentLoop(
         }
     }
 
-    // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
+    // 新的工具调用按定义判断是否需要审批，先交给 hooks 审核，没有放行的标为 Pending；返回仍在等待审批的调用
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
-        val updated = current.copy(
-            parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Auto &&
-                    findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
-                ) {
-                    part.copy(approvalState = ToolApprovalState.Pending)
-                } else {
-                    part
-                }
+        val undecided = current.getTools().filter { tool ->
+            !tool.isExecuted && tool.approvalState == ToolApprovalState.Auto &&
+                findTool(tool.toolName)?.needsApproval?.invoke(tool.inputAsJson()) == true
+        }
+        if (undecided.isNotEmpty()) {
+            val reviewable = undecided.filter { findTool(it.toolName)?.requiresUserInput == false }
+            val reviews = if (reviewable.isEmpty()) {
+                emptyMap()
+            } else {
+                events.emit(AgentEvent.ReviewingApprovals)
+                hooks.reviewApprovals(current, reviewable)
             }
-        )
-        if (updated != current) update(updated)
-        return updated.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+            update(
+                current.copy(
+                    parts = current.parts.map { part ->
+                        if (part !is UIMessagePart.Tool || part !in undecided) return@map part
+                        val review = reviews[part.toolCallId]?.takeIf { part in reviewable }
+                        part.copy(
+                            approvalState = if (review?.approved == true) {
+                                ToolApprovalState.AutoApproved(review.reason)
+                            } else {
+                                ToolApprovalState.Pending(review?.reason.orEmpty())
+                            }
+                        )
+                    }
+                )
+            )
+        }
+        return checkNotNull(message).getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
     }
 
     private suspend fun generateStep() {
@@ -178,7 +192,10 @@ internal class AgentLoop(
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         for (tool in tools) {
             // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
-            val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
+            val runs = when (tool.approvalState) {
+                ToolApprovalState.Auto, ToolApprovalState.Approved, is ToolApprovalState.AutoApproved -> true
+                else -> false
+            }
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             val output = execute(tool)
             updateTool(tool.toolCallId) {
@@ -205,8 +222,8 @@ internal class AgentLoop(
             )
 
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
-            ToolApprovalState.Auto, ToolApprovalState.Approved -> runTool(tool)
-            ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
+            ToolApprovalState.Auto, ToolApprovalState.Approved, is ToolApprovalState.AutoApproved -> runTool(tool)
+            is ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
@@ -245,15 +262,12 @@ private fun errorOutput(error: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject { put("error", error) }.toString()))
 
 // 把本步的 usage 和生成耗时累加到之前步骤的统计上；接收者只带本步的 usage
-private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UIMessage {
-    val previous = stepBase.usage ?: TokenUsage().takeIf { (stepBase.stepCount ?: 0) > 0 }
-    return copy(
-        usage = if (usage == null && previous == null) null else previous.sum(usage ?: TokenUsage()),
-        generationTimeMs = (stepBase.generationTimeMs ?: 0L) + stepTime.inWholeMilliseconds,
-        // 不把上一请求的缓存命中/上下文假装成本步统计；空快照明确表示未知。
-        lastUsage = usage ?: TokenUsage(),
-        stepCount = (stepBase.stepCount ?: 0) + 1,
-    )
-}
+private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UIMessage = copy(
+    usage = stepBase.usage.sum(usage),
+    generationTimeMs = (stepBase.generationTimeMs ?: 0L) + stepTime.inWholeMilliseconds,
+    // 上下文占用只看最后一次请求，usage 是多步累计值；本步没返回 usage 时沿用之前步骤的
+    lastUsage = usage ?: stepBase.lastUsage,
+    stepCount = (stepBase.stepCount ?: 0) + 1,
+)
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
